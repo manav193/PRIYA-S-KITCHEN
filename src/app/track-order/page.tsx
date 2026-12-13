@@ -19,7 +19,7 @@ export default function TrackOrderPage() {
             Track Your <span className="italic font-normal">Order</span>
           </>
         }
-        intro="Enter your PK order number or 10-digit mobile number to view live kitchen preparation, rider dispatch and your itemized GST receipt."
+        intro="Enter your PK order number to view live kitchen preparation, rider dispatch and your itemized GST receipt."
       />
 
       <section className="py-12 sm:py-16">

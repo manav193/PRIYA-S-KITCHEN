@@ -19,7 +19,7 @@ import {
   Store,
   XCircle,
 } from "lucide-react";
-import type { Order, OrderStatus } from "@/types/database";
+import type { Order, OrderStatus, SafeTrackedOrder } from "@/types/database";
 import { useSettings } from "@/context/SettingsContext";
 import { readDemoStore, subscribeDemoStore } from "@/lib/demoStore";
 import { mockOrders } from "@/lib/mockData";
@@ -63,20 +63,42 @@ function resolveStepIndex(status: OrderStatus): number {
   return -1;
 }
 
-function findDemoOrders(query: string): Order[] {
+function toSafeTrackedOrder(o: Order): SafeTrackedOrder {
+  return {
+    id: o.id,
+    order_number: o.order_number,
+    order_type: o.order_type,
+    customer_name: o.customer_name,
+    delivery_address: o.delivery_address,
+    delivery_landmark: o.delivery_landmark ?? null,
+    distance_km: o.distance_km,
+    items: o.items,
+    subtotal: o.subtotal,
+    cgst: o.cgst,
+    sgst: o.sgst,
+    delivery_fee: o.delivery_fee,
+    packaging_fee: o.packaging_fee,
+    discount: o.discount,
+    grand_total: o.grand_total,
+    payment_status: o.payment_status,
+    order_status: o.order_status,
+    rapido_tracking_url: o.rapido_tracking_url,
+    rider_phone: o.rider_phone,
+    created_at: o.created_at,
+    updated_at: o.updated_at,
+  };
+}
+
+function findDemoOrders(query: string): SafeTrackedOrder[] {
   const clean = query.trim();
   if (!clean) return [];
   const upper = clean.toUpperCase();
-  const digits = clean.replace(/\D/g, "");
-  const last10 = digits.length >= 10 ? digits.slice(-10) : "";
 
   const allOrders = readDemoStore().orders ?? mockOrders;
-  return allOrders.filter((o) => {
-    if (o.order_type === "dine_in") return false;
-    if (o.order_number.toUpperCase() === upper) return true;
-    if (last10 && o.customer_phone.replace(/\D/g, "").endsWith(last10)) return true;
-    return false;
-  });
+  return allOrders
+    .filter((o) => o.order_type !== "dine_in" && o.order_number.toUpperCase() === upper)
+    .slice(0, 1)
+    .map(toSafeTrackedOrder);
 }
 
 export default function OrderTracker() {
@@ -87,7 +109,7 @@ export default function OrderTracker() {
   const initialQuery = searchParams.get("order") ?? searchParams.get("q") ?? "";
   const [queryInput, setQueryInput] = useState(initialQuery);
   const [activeQuery, setActiveQuery] = useState(initialQuery);
-  const [orders, setOrders] = useState<Order[]>([]);
+  const [orders, setOrders] = useState<SafeTrackedOrder[]>([]);
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(Boolean(initialQuery));
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -110,16 +132,20 @@ export default function OrderTracker() {
 
     setLoading(true);
     try {
-      const res = await fetch(`/api/orders/track?q=${encodeURIComponent(clean)}`, {
+      const res = await fetch(`/api/orders/track?order=${encodeURIComponent(clean)}`, {
         cache: "no-store",
       });
-      const data = (await res.json()) as { orders?: Order[]; error?: string };
+      const data = (await res.json()) as {
+        order?: SafeTrackedOrder | null;
+        orders?: SafeTrackedOrder[];
+        error?: string;
+      };
       if (!res.ok) {
         setErrorMsg(data.error || "Could not look up order status.");
         setOrders([]);
         return;
       }
-      setOrders(data.orders ?? []);
+      setOrders(data.orders ?? (data.order ? [data.order] : []));
     } catch {
       setErrorMsg("Network error while fetching order status.");
     } finally {
@@ -170,7 +196,7 @@ export default function OrderTracker() {
         className="mx-auto max-w-3xl border border-line bg-card p-6 sm:p-8"
       >
         <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-brass">
-          Order Number or Mobile Lookup
+          Order Number Lookup
         </p>
         <h2 className="mt-1 font-serif text-2xl font-medium text-ink sm:text-3xl">
           Check Live Kitchen &amp; Rider Progress
@@ -183,14 +209,14 @@ export default function OrderTracker() {
               strokeWidth={1.75}
             />
             <label htmlFor="track-query" className="sr-only">
-              Order number or 10-digit phone number
+              Order number
             </label>
             <input
               id="track-query"
               type="text"
               value={queryInput}
               onChange={(e) => setQueryInput(e.target.value)}
-              placeholder="e.g. PK261213-1004 or 9849055443"
+              placeholder="e.g. PK261213-1004"
               className="field pl-10"
             />
           </div>
@@ -243,8 +269,8 @@ export default function OrderTracker() {
             No online order found matching &ldquo;{activeQuery}&rdquo;
           </p>
           <p className="mt-2 text-sm text-muted">
-            Double-check your <span className="font-mono">PK...</span> order reference or the
-            10-digit mobile number used at checkout, or call our Dilsukhnagar desk on{" "}
+            Double-check your <span className="font-mono">PK...</span> order reference from your
+            checkout confirmation, or call our Dilsukhnagar desk on{" "}
             <a href={telHref(settings.phone)} className="font-medium text-ink underline">
               {settings.phone}
             </a>
@@ -446,21 +472,14 @@ export default function OrderTracker() {
                             ? `${settings.restaurant_name} — ${settings.address}`
                             : order.delivery_address}
                         </p>
-                        <p className="mt-1 text-xs text-muted">
-                          Contact: {order.customer_phone}
-                        </p>
+                        {!isTakeaway && order.delivery_landmark && (
+                          <p className="mt-1 text-xs text-muted">
+                            Landmark: {order.delivery_landmark}
+                          </p>
+                        )}
                       </div>
                     </div>
                   </div>
-
-                  {order.razorpay_payment_id && (
-                    <div className="border border-line bg-cream/40 p-4 text-xs text-muted">
-                      <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-subtle">
-                        Payment Reference
-                      </p>
-                      <p className="mt-1 font-mono text-ink">{order.razorpay_payment_id}</p>
-                    </div>
-                  )}
 
                   <div className="text-xs text-muted">
                     Need help with this order? Call{" "}

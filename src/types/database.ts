@@ -198,6 +198,34 @@ export interface Order {
   updated_at: string;
 }
 
+/**
+ * Sanitized public order projection returned by `GET /api/orders/track?order=...`.
+ * Excludes customer phone, exact GPS coordinates, and Razorpay internal IDs.
+ */
+export interface SafeTrackedOrder {
+  id: string;
+  order_number: string;
+  order_type: OrderType;
+  customer_name: string;
+  delivery_address: string | null;
+  delivery_landmark: string | null;
+  distance_km: number | null;
+  items: OrderItem[];
+  subtotal: number;
+  cgst: number;
+  sgst: number;
+  delivery_fee: number;
+  packaging_fee: number;
+  discount: number;
+  grand_total: number;
+  payment_status: PaymentStatus;
+  order_status: OrderStatus;
+  rapido_tracking_url: string | null;
+  rider_phone: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface Reservation {
   id: string;
   customer_name: string;

@@ -1,114 +1,125 @@
 import { NextResponse } from "next/server";
-import { createClient as createSupabaseClient } from "@supabase/supabase-js";
-import { isSupabaseConfigured, SUPABASE_ANON_KEY, SUPABASE_URL } from "@/lib/supabase/config";
+import { isSupabaseConfigured } from "@/lib/supabase/config";
+import { createServiceClient } from "@/lib/supabase/server";
+import { normalizeOrderItems, toNumber } from "@/lib/normalizers";
 import { mockOrders } from "@/lib/mockData";
-import type { Database, Order, OrderItem } from "@/types/database";
+import type { Order, SafeTrackedOrder } from "@/types/database";
 
-function normalizeOrderItems(raw: unknown): OrderItem[] {
-  if (!Array.isArray(raw)) return [];
-  return raw
-    .filter((v): v is Record<string, unknown> => Boolean(v && typeof v === "object"))
-    .map((v, idx) => ({
-      line_id: typeof v.line_id === "string" && v.line_id ? v.line_id : `line-${idx + 1}`,
-      item_id: typeof v.item_id === "string" ? v.item_id : "",
-      name: typeof v.name === "string" ? v.name : "Item",
-      variant_label:
-        typeof v.variant_label === "string" && v.variant_label
-          ? v.variant_label
-          : "Standard",
-      price: Number(v.price) || 0,
-      qty: Math.max(1, Number(v.qty ?? 1)),
-      notes: typeof v.notes === "string" ? v.notes : "",
-      kot_batch: Math.max(1, Number(v.kot_batch ?? 1)),
-      added_at: typeof v.added_at === "string" ? v.added_at : new Date().toISOString(),
-      is_veg: typeof v.is_veg === "boolean" ? v.is_veg : undefined,
-    }));
-}
+export const dynamic = "force-dynamic";
 
-function normalizeOrders(rows: Database["public"]["Tables"]["orders"]["Row"][]): Order[] {
-  return rows.map((o) => ({
-    ...o,
+const SAFE_TRACK_COLUMNS =
+  "id, order_number, order_type, customer_name, delivery_address, delivery_landmark, distance_km, items, subtotal, cgst, sgst, delivery_fee, packaging_fee, discount, grand_total, payment_status, order_status, rapido_tracking_url, rider_phone, created_at, updated_at";
+
+const SAFE_TRACK_COLUMNS_LEGACY =
+  "id, order_number, order_type, customer_name, delivery_address, distance_km, items, subtotal, cgst, sgst, delivery_fee, packaging_fee, discount, grand_total, payment_status, order_status, rapido_tracking_url, rider_phone, created_at, updated_at";
+
+function toSafeTrackedOrder(raw: Record<string, unknown> | Order): SafeTrackedOrder {
+  const o = raw as Record<string, unknown>;
+  return {
+    id: String(o.id),
+    order_number: String(o.order_number ?? ""),
+    order_type: (o.order_type as SafeTrackedOrder["order_type"]) ?? "online_delivery",
+    customer_name: typeof o.customer_name === "string" ? o.customer_name : "",
+    delivery_address:
+      typeof o.delivery_address === "string" ? o.delivery_address : null,
+    delivery_landmark:
+      typeof o.delivery_landmark === "string" ? o.delivery_landmark : null,
+    distance_km: typeof o.distance_km === "number" ? o.distance_km : null,
     items: normalizeOrderItems(o.items),
-    subtotal: Number(o.subtotal) || 0,
-    cgst: Number(o.cgst) || 0,
-    sgst: Number(o.sgst) || 0,
-    delivery_fee: Number(o.delivery_fee) || 0,
-    packaging_fee: Number(o.packaging_fee) || 0,
-    discount: Number(o.discount) || 0,
-    grand_total: Number(o.grand_total) || 0,
-    kot_count: Math.max(1, Number(o.kot_count) || 1),
-    payment_breakdown:
-      o.payment_breakdown && typeof o.payment_breakdown === "object"
-        ? o.payment_breakdown
-        : null,
-  }));
+    subtotal: toNumber(o.subtotal),
+    cgst: toNumber(o.cgst),
+    sgst: toNumber(o.sgst),
+    delivery_fee: toNumber(o.delivery_fee),
+    packaging_fee: toNumber(o.packaging_fee),
+    discount: toNumber(o.discount),
+    grand_total: toNumber(o.grand_total),
+    payment_status:
+      (o.payment_status as SafeTrackedOrder["payment_status"]) ?? "pending",
+    order_status:
+      (o.order_status as SafeTrackedOrder["order_status"]) ?? "preparing",
+    rapido_tracking_url:
+      typeof o.rapido_tracking_url === "string" ? o.rapido_tracking_url : null,
+    rider_phone: typeof o.rider_phone === "string" ? o.rider_phone : null,
+    created_at:
+      typeof o.created_at === "string" ? o.created_at : new Date().toISOString(),
+    updated_at:
+      typeof o.updated_at === "string" ? o.updated_at : new Date().toISOString(),
+  };
 }
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
-  const rawQuery = (searchParams.get("q") ?? searchParams.get("order") ?? "").trim();
+  const rawOrder = (searchParams.get("order") ?? searchParams.get("q") ?? "").trim();
 
-  if (!rawQuery) {
+  if (!rawOrder) {
     return NextResponse.json(
-      { error: "Provide an order number or phone number to track." },
+      { error: "Provide your PK order number (e.g. PK261213-1004) to track." },
       { status: 400 },
     );
   }
 
-  const upperQuery = rawQuery.toUpperCase();
-  const digitsOnly = rawQuery.replace(/\D/g, "");
-  const lastTenDigits = digitsOnly.length >= 10 ? digitsOnly.slice(-10) : digitsOnly;
+  const orderNumber = rawOrder.toUpperCase();
 
+  // Only expose demo lookup when Supabase is unconfigured
   if (!isSupabaseConfigured) {
-    const matches = mockOrders.filter((o) => {
-      if (o.order_type === "dine_in") return false;
-      if (o.order_number.toUpperCase() === upperQuery) return true;
-      if (lastTenDigits.length >= 10) {
-        return o.customer_phone.replace(/\D/g, "").endsWith(lastTenDigits);
-      }
-      return false;
+    const match = mockOrders.find(
+      (o) =>
+        o.order_type !== "dine_in" &&
+        o.order_number.toUpperCase() === orderNumber,
+    );
+    const safe = match ? toSafeTrackedOrder(match) : null;
+    return NextResponse.json({
+      demoMode: true,
+      order: safe,
+      orders: safe ? [safe] : [],
     });
-    return NextResponse.json({ demoMode: true, orders: matches });
   }
 
-  const supabaseKey =
-    process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || SUPABASE_ANON_KEY;
-  const supabase = createSupabaseClient<Database>(SUPABASE_URL, supabaseKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
-
-  // Match by exact Order Number first
-  if (upperQuery.startsWith("PK")) {
-    const { data, error } = await supabase
-      .from("orders")
-      .select("*")
-      .ilike("order_number", upperQuery)
-      .in("order_type", ["online_delivery", "takeaway"])
-      .order("created_at", { ascending: false })
-      .limit(5);
-
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
-    }
-    return NextResponse.json({ demoMode: false, orders: normalizeOrders(data ?? []) });
+  const serviceClient = createServiceClient();
+  if (!serviceClient) {
+    return NextResponse.json(
+      { error: "Order tracking requires SUPABASE_SERVICE_ROLE_KEY on the server." },
+      { status: 503 },
+    );
   }
 
-  // Otherwise lookup by phone number (last 10 digits)
-  if (lastTenDigits.length < 10) {
-    return NextResponse.json({ demoMode: false, orders: [] });
-  }
-
-  const { data, error } = await supabase
+  let { data, error } = await serviceClient
     .from("orders")
-    .select("*")
-    .ilike("customer_phone", `%${lastTenDigits}%`)
+    .select(SAFE_TRACK_COLUMNS)
+    .ilike("order_number", orderNumber)
     .in("order_type", ["online_delivery", "takeaway"])
-    .order("created_at", { ascending: false })
-    .limit(10);
+    .limit(1)
+    .maybeSingle();
+
+  // Schema-safe fallback if `delivery_landmark` column has not been added yet
+  if (
+    error &&
+    (error.code === "42703" ||
+      error.code === "PGRST204" ||
+      /delivery_landmark/i.test(error.message))
+  ) {
+    const retry = await serviceClient
+      .from("orders")
+      .select(SAFE_TRACK_COLUMNS_LEGACY)
+      .ilike("order_number", orderNumber)
+      .in("order_type", ["online_delivery", "takeaway"])
+      .limit(1)
+      .maybeSingle();
+    data = retry.data as typeof data;
+    error = retry.error;
+  }
 
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 
-  return NextResponse.json({ demoMode: false, orders: normalizeOrders(data ?? []) });
+  const safe = data
+    ? toSafeTrackedOrder(data as unknown as Record<string, unknown>)
+    : null;
+
+  return NextResponse.json({
+    demoMode: false,
+    order: safe,
+    orders: safe ? [safe] : [],
+  });
 }

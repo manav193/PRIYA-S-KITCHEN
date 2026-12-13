@@ -25,23 +25,42 @@ export const revalidate = 60;
 
 export async function generateMetadata(): Promise<Metadata> {
   const settings = await getSettings();
+  const rawSiteUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim();
+  const siteUrl =
+    rawSiteUrl && rawSiteUrl.startsWith("http")
+      ? rawSiteUrl
+      : "https://priya-s-kitchen-blond.vercel.app";
   const title = `${settings.restaurant_name} — ${settings.tagline}`;
   const description =
     "Priya's Kitchen (By SBT - Sri Balaji Tiffins 1989) in Dilsukhnagar, Hyderabad. Order Hyderabadi Dum & Fry Piece Biryanis, Ghee Roast Pulaos, Telangana Curries & Starters online, or reserve a table.";
   return {
-    metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000"),
+    metadataBase: new URL(siteUrl),
     title: { default: title, template: `%s — ${settings.restaurant_name}` },
     description,
     icons: {
       icon: "/icon.svg",
     },
     openGraph: {
+      url: "/",
       title,
       description,
       type: "website",
       locale: "en_IN",
       siteName: settings.restaurant_name,
-      images: [{ url: brandImages.heroDish, width: 1600, height: 1067 }],
+      images: [
+        {
+          url: brandImages.heroDish,
+          width: 1600,
+          height: 1067,
+          alt: `${settings.restaurant_name} — Dilsukhnagar, Hyderabad`,
+        },
+      ],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title,
+      description,
+      images: [brandImages.heroDish],
     },
   };
 }

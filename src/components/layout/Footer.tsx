@@ -193,12 +193,29 @@ export default function Footer() {
       </div>
 
       <div className="border-t border-cream/10">
-        <div className="container-page flex flex-col gap-2 py-6 text-xs text-cream/40 sm:flex-row sm:items-center sm:justify-between">
-          <p>
-            &copy; {year} {s.restaurant_name} &mdash; By SBT (Sri Balaji Tiffins 1989),
-            Dilsukhnagar, Hyderabad.
-          </p>
-          <p>Tasty &middot; Fresh &middot; Hygienic</p>
+        <div className="container-page flex flex-col gap-4 py-6 text-xs text-cream/45 md:flex-row md:items-center md:justify-between">
+          <div className="space-y-1">
+            <p className="text-cream/55">
+              &copy; {year} {s.restaurant_name} &mdash; By SBT (Sri Balaji Tiffins 1989),
+              Dilsukhnagar, Hyderabad.
+            </p>
+            <p className="text-[11px] text-cream/40">Tasty &middot; Fresh &middot; Hygienic</p>
+          </div>
+
+          <nav aria-label="Legal and policy links" className="flex flex-wrap gap-x-5 gap-y-2">
+            <Link href="/privacy-policy" className="link-underline hover:text-cream">
+              Privacy Policy
+            </Link>
+            <Link href="/terms" className="link-underline hover:text-cream">
+              Terms &amp; Conditions
+            </Link>
+            <Link href="/refund-policy" className="link-underline hover:text-cream">
+              Refund Policy
+            </Link>
+            <Link href="/delivery-policy" className="link-underline hover:text-cream">
+              Delivery Policy
+            </Link>
+          </nav>
         </div>
       </div>
     </footer>

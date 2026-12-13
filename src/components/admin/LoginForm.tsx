@@ -8,9 +8,16 @@ import { createClient } from "@/lib/supabase/client";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { enterDemoModeAction } from "@/app/login/actions";
 
-export default function LoginForm({ nextPath }: { nextPath: string }) {
+export default function LoginForm({
+  nextPath,
+  allowDemoMode = false,
+}: {
+  nextPath: string;
+  allowDemoMode?: boolean;
+}) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
+  const showDemoBypass = allowDemoMode && !isSupabaseConfigured;
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -91,8 +98,8 @@ export default function LoginForm({ nextPath }: { nextPath: string }) {
             </p>
           </div>
 
-          {/* Demo Preview Mode Callout when Supabase env vars are unconfigured */}
-          {!isSupabaseConfigured && (
+          {/* Demo Preview Mode Callout — hidden whenever live Supabase env vars are configured */}
+          {showDemoBypass && (
             <div className="mt-6 border border-brass/35 bg-brass-tint p-4">
               <div className="flex items-start gap-2.5">
                 <ShieldCheck

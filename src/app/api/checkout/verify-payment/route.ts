@@ -4,6 +4,7 @@ import { getActiveCoupons, getMenuItems, getSettings } from "@/lib/data";
 import { evaluateCoupon } from "@/lib/coupons";
 import { calculateDistanceKm, evaluateDelivery } from "@/lib/deliveryMath";
 import { generateClientOrderNumber } from "@/lib/posMath";
+import { createServiceClient } from "@/lib/supabase/server";
 import {
   isPlaceholderEnv,
   isSupabaseConfigured,
@@ -11,6 +12,8 @@ import {
   SUPABASE_URL,
 } from "@/lib/supabase/config";
 import type { Database, Order, OrderItem } from "@/types/database";
+
+export const dynamic = "force-dynamic";
 
 interface VerifyOrderSummaryInput {
   orderType?: "online_delivery" | "takeaway";
@@ -174,9 +177,9 @@ export async function POST(request: Request) {
   }
 
   const [settings, menuItems, activeCoupons] = await Promise.all([
-    getSettings(),
-    getMenuItems(),
-    getActiveCoupons(),
+    getSettings({ fresh: true }),
+    getMenuItems({ fresh: true }),
+    getActiveCoupons({ fresh: true }),
   ]);
 
   const menuById = new Map(menuItems.map((m) => [m.id, m]));
@@ -288,7 +291,8 @@ export async function POST(request: Request) {
 
   const packagingFee = round2(Math.max(0, settings.packaging_fee));
   const taxableSubtotal = round2(Math.max(0, subtotal - discount));
-  const halfGstRate = Math.max(0, settings.gst_percent) / 2;
+  const gstRate = settings.gst_percent > 0 ? settings.gst_percent : 0;
+  const halfGstRate = gstRate / 2;
   const cgst = round2((taxableSubtotal * halfGstRate) / 100);
   const sgst = round2((taxableSubtotal * halfGstRate) / 100);
   const grandTotal = round2(taxableSubtotal + cgst + sgst + deliveryFee + packagingFee);
@@ -332,14 +336,11 @@ export async function POST(request: Request) {
   // 3. Persist into Supabase `orders` if configured
   let persistedToSupabase = false;
   if (isSupabaseConfigured) {
-    const rawServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
-    const supabaseKey =
-      rawServiceKey && !isPlaceholderEnv(rawServiceKey)
-        ? rawServiceKey
-        : SUPABASE_ANON_KEY;
-    const supabase = createSupabaseClient<Database>(SUPABASE_URL, supabaseKey, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
+    const supabase =
+      createServiceClient() ??
+      createSupabaseClient<Database>(SUPABASE_URL, SUPABASE_ANON_KEY, {
+        auth: { persistSession: false, autoRefreshToken: false },
+      });
 
     const baseInsertPayload = {
       id: fullOrder.id,

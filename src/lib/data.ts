@@ -41,7 +41,8 @@ function warn(scope: string, message: string) {
   }
 }
 
-export async function getSettings(): Promise<Settings> {
+export async function getSettings(options?: { fresh?: boolean }): Promise<Settings> {
+  if (options?.fresh) noStore();
   const supabase = createPublicClient();
   if (!supabase) return mockSettings;
 
@@ -53,7 +54,8 @@ export async function getSettings(): Promise<Settings> {
   return normalizeSettingsRow(data as unknown as Record<string, unknown>);
 }
 
-export async function getMenuItems(): Promise<MenuItem[]> {
+export async function getMenuItems(options?: { fresh?: boolean }): Promise<MenuItem[]> {
+  if (options?.fresh) noStore();
   const supabase = createPublicClient();
   if (!supabase) return mockMenuItems;
 
@@ -76,7 +78,8 @@ export async function getBestsellers(limit = 6): Promise<MenuItem[]> {
   return items.filter((i) => i.is_bestseller && i.is_available).slice(0, limit);
 }
 
-export async function getActiveCoupons(): Promise<Coupon[]> {
+export async function getActiveCoupons(options?: { fresh?: boolean }): Promise<Coupon[]> {
+  if (options?.fresh) noStore();
   const supabase = createPublicClient();
   if (!supabase) return mockCoupons.filter((c) => c.is_active);
 

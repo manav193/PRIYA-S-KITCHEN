@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { getActiveCoupons, getMenuItems, getSettings } from "@/lib/data";
+
+export const dynamic = "force-dynamic";
 import { getStoreStatus } from "@/lib/storeStatus";
 import { evaluateCoupon } from "@/lib/coupons";
 import { calculateDistanceKm, evaluateDelivery } from "@/lib/deliveryMath";
@@ -70,17 +72,22 @@ export async function POST(request: Request) {
   }
 
   const [settings, menuItems, activeCoupons] = await Promise.all([
-    getSettings(),
-    getMenuItems(),
-    getActiveCoupons(),
+    getSettings({ fresh: true }),
+    getMenuItems({ fresh: true }),
+    getActiveCoupons({ fresh: true }),
   ]);
 
-  // 1. Re-check live IST store status
+  // 1. Re-check live IST store shift hours & Admin emergency pause toggle
   const storeStatus = getStoreStatus(settings);
   if (!storeStatus.isAcceptingOnlineOrders) {
+    const message =
+      storeStatus.state === "paused"
+        ? "Online ordering is temporarily paused by the kitchen. Dine-in service remains open."
+        : `Online ordering is currently closed (${storeStatus.statusLabel}).`;
     return NextResponse.json(
       {
-        error: "Online ordering is currently closed",
+        error: message,
+        state: storeStatus.state,
         statusLabel: storeStatus.statusLabel,
       },
       { status: 400 },
@@ -210,10 +217,11 @@ export async function POST(request: Request) {
     deliveryFee = deliveryEval.deliveryFee;
   }
 
-  // 5. Packaging & 5% GST (2.5% CGST + 2.5% SGST)
+  // 5. Packaging & GST (only applied when gst_percent > 0 in settings)
   const packagingFee = round2(Math.max(0, settings.packaging_fee));
   const taxableSubtotal = round2(Math.max(0, subtotal - discount));
-  const halfGstRate = Math.max(0, settings.gst_percent) / 2;
+  const gstRate = settings.gst_percent > 0 ? settings.gst_percent : 0;
+  const halfGstRate = gstRate / 2;
   const cgst = round2((taxableSubtotal * halfGstRate) / 100);
   const sgst = round2((taxableSubtotal * halfGstRate) / 100);
   const grandTotal = round2(taxableSubtotal + cgst + sgst + deliveryFee + packagingFee);

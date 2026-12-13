@@ -2,7 +2,12 @@ import { createServerClient } from "@supabase/ssr";
 import { createClient as createSupabaseClient, type SupabaseClient } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
 import type { Database } from "@/types/database";
-import { isSupabaseConfigured, SUPABASE_ANON_KEY, SUPABASE_URL } from "./config";
+import {
+  isPlaceholderEnv,
+  isSupabaseConfigured,
+  SUPABASE_ANON_KEY,
+  SUPABASE_URL,
+} from "./config";
 
 /**
  * Cookie-aware server client for Server Components, Route Handlers and Server
@@ -37,6 +42,20 @@ export async function createClient(): Promise<SupabaseClient<Database> | null> {
 export function createPublicClient(): SupabaseClient<Database> | null {
   if (!isSupabaseConfigured) return null;
   return createSupabaseClient<Database>(SUPABASE_URL, SUPABASE_ANON_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+}
+
+/**
+ * Elevated server-only client using `SUPABASE_SERVICE_ROLE_KEY` (bypasses RLS).
+ * Use strictly inside trusted Route Handlers (webhooks, payment verification,
+ * single-order tracking lookup, and health checks).
+ */
+export function createServiceClient(): SupabaseClient<Database> | null {
+  if (!isSupabaseConfigured) return null;
+  const rawServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  if (!rawServiceKey || isPlaceholderEnv(rawServiceKey)) return null;
+  return createSupabaseClient<Database>(SUPABASE_URL, rawServiceKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 }

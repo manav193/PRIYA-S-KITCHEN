@@ -4,21 +4,26 @@
  * Queries Supabase when configured and falls back cleanly to `mockData.ts`
  * so both the public storefront and `/admin` work out of the box.
  */
+import { unstable_noStore as noStore } from "next/cache";
 import type {
   Coupon,
   GalleryImage,
   MenuItem,
-  MenuVariant,
   Order,
-  OrderItem,
   Reservation,
   RestaurantTable,
   Review,
   Settings,
-  TableZone,
 } from "@/types/database";
-import { MENU_CATEGORIES, TABLE_ZONES } from "@/types/database";
 import { createClient, createPublicClient } from "@/lib/supabase/server";
+import {
+  normalizeCouponRow,
+  normalizeMenuItemsRows,
+  normalizeOrderRow,
+  normalizeSettingsRow,
+  normalizeTableRow,
+  toNumber,
+} from "@/lib/normalizers";
 import {
   mockCoupons,
   mockGallery,
@@ -36,25 +41,6 @@ function warn(scope: string, message: string) {
   }
 }
 
-function toNumber(v: unknown, fallback = 0): number {
-  const n = typeof v === "number" ? v : Number(v);
-  return Number.isFinite(n) ? n : fallback;
-}
-
-function normalizeVariants(raw: unknown, fallbackPrice: number): MenuVariant[] {
-  if (Array.isArray(raw) && raw.length > 0) {
-    const parsed = raw
-      .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object"))
-      .map((entry) => ({
-        label: typeof entry.label === "string" && entry.label.trim() ? entry.label.trim() : "Standard",
-        price: toNumber(entry.price, fallbackPrice),
-      }))
-      .filter((entry) => entry.price >= 0);
-    if (parsed.length > 0) return parsed;
-  }
-  return [{ label: "Standard", price: fallbackPrice }];
-}
-
 export async function getSettings(): Promise<Settings> {
   const supabase = createPublicClient();
   if (!supabase) return mockSettings;
@@ -64,24 +50,7 @@ export async function getSettings(): Promise<Settings> {
     warn("settings", error?.message ?? "no settings row");
     return mockSettings;
   }
-  return {
-    ...mockSettings,
-    ...data,
-    lat: toNumber(data.lat, mockSettings.lat),
-    lng: toNumber(data.lng, mockSettings.lng),
-    order_cutoff_mins: toNumber(data.order_cutoff_mins, mockSettings.order_cutoff_mins),
-    free_delivery_above: toNumber(data.free_delivery_above, mockSettings.free_delivery_above),
-    max_delivery_radius_km: toNumber(data.max_delivery_radius_km, mockSettings.max_delivery_radius_km),
-    gst_percent: toNumber(data.gst_percent, mockSettings.gst_percent),
-    packaging_fee: toNumber(data.packaging_fee, mockSettings.packaging_fee),
-    lunch_open: data.lunch_open || mockSettings.lunch_open,
-    lunch_close: data.lunch_close || mockSettings.lunch_close,
-    dinner_open: data.dinner_open || mockSettings.dinner_open,
-    dinner_close: data.dinner_close || mockSettings.dinner_close,
-    instagram_url: data.instagram_url || mockSettings.instagram_url,
-    google_maps_embed_url: data.google_maps_embed_url || mockSettings.google_maps_embed_url,
-    delivery_slabs: Array.isArray(data.delivery_slabs) ? data.delivery_slabs : mockSettings.delivery_slabs,
-  };
+  return normalizeSettingsRow(data as unknown as Record<string, unknown>);
 }
 
 export async function getMenuItems(): Promise<MenuItem[]> {
@@ -99,18 +68,7 @@ export async function getMenuItems(): Promise<MenuItem[]> {
     return mockMenuItems;
   }
 
-  const order = new Map<string, number>(MENU_CATEGORIES.map((c, i) => [c, i]));
-  return data
-    .map((item) => {
-      const basePrice = toNumber(item.price);
-      const variants = normalizeVariants(item.variants, basePrice);
-      return {
-        ...item,
-        price: variants[0]?.price ?? basePrice,
-        variants,
-      };
-    })
-    .sort((a, b) => (order.get(a.category) ?? 99) - (order.get(b.category) ?? 99));
+  return normalizeMenuItemsRows(data);
 }
 
 export async function getBestsellers(limit = 6): Promise<MenuItem[]> {
@@ -180,47 +138,6 @@ export async function getApprovedReviews(): Promise<Review[]> {
 /* Admin-scoped reads (authenticated session client + mock fallback)  */
 /* ------------------------------------------------------------------ */
 
-function normalizeTableZone(raw: unknown): TableZone {
-  if (typeof raw === "string" && (TABLE_ZONES as readonly string[]).includes(raw)) {
-    return raw as TableZone;
-  }
-  return "Main Dining";
-}
-
-function normalizeOrderItems(raw: unknown): OrderItem[] {
-  if (!Array.isArray(raw)) return [];
-  return raw
-    .filter((v): v is Record<string, unknown> => Boolean(v && typeof v === "object"))
-    .map((v, idx) => ({
-      line_id: typeof v.line_id === "string" && v.line_id ? v.line_id : `line-${idx + 1}`,
-      item_id:
-        typeof v.item_id === "string"
-          ? v.item_id
-          : typeof v.menu_item_id === "string"
-            ? v.menu_item_id
-            : "",
-      name: typeof v.name === "string" ? v.name : "Item",
-      variant_label:
-        typeof v.variant_label === "string" && v.variant_label
-          ? v.variant_label
-          : "Standard",
-      price: toNumber(v.price, 0),
-      qty: Math.max(1, toNumber(v.qty ?? v.quantity, 1)),
-      notes:
-        typeof v.notes === "string"
-          ? v.notes
-          : typeof v.instructions === "string"
-            ? v.instructions
-            : "",
-      kot_batch: Math.max(1, toNumber(v.kot_batch, 1)),
-      added_at:
-        typeof v.added_at === "string" && v.added_at
-          ? v.added_at
-          : new Date().toISOString(),
-      is_veg: typeof v.is_veg === "boolean" ? v.is_veg : undefined,
-    }));
-}
-
 export async function getAdminSnapshot(): Promise<{
   settings: Settings;
   menuItems: MenuItem[];
@@ -231,6 +148,7 @@ export async function getAdminSnapshot(): Promise<{
   gallery: GalleryImage[];
   reviews: Review[];
 }> {
+  noStore();
   const supabase = await createClient();
   if (!supabase) {
     return {
@@ -246,72 +164,65 @@ export async function getAdminSnapshot(): Promise<{
   }
 
   const [
-    settings,
-    menuItems,
+    settingsRes,
+    menuRes,
     couponsRes,
     tablesRes,
     ordersRes,
     reservationsRes,
-    gallery,
+    galleryRes,
     reviewsRes,
   ] = await Promise.all([
-    getSettings(),
-    getMenuItems(),
+    supabase.from("settings").select("*").limit(1).maybeSingle(),
+    supabase
+      .from("menu_items")
+      .select("*")
+      .order("created_at", { ascending: true })
+      .order("name", { ascending: true }),
     supabase.from("coupons").select("*").order("created_at", { ascending: false }),
     supabase.from("restaurant_tables").select("*").order("created_at", { ascending: true }),
-    supabase.from("orders").select("*").order("created_at", { ascending: false }).limit(150),
+    supabase.from("orders").select("*").order("created_at", { ascending: false }).limit(200),
     supabase
       .from("reservations")
       .select("*")
       .order("reservation_date", { ascending: true })
       .order("created_at", { ascending: false }),
-    getGallery(),
+    supabase.from("gallery").select("*").order("created_at", { ascending: true }),
     supabase.from("reviews").select("*").order("created_at", { ascending: false }),
   ]);
 
+  const settings: Settings =
+    !settingsRes.error && settingsRes.data
+      ? normalizeSettingsRow(settingsRes.data as unknown as Record<string, unknown>)
+      : mockSettings;
+
+  const menuItems: MenuItem[] =
+    !menuRes.error && menuRes.data && menuRes.data.length > 0
+      ? normalizeMenuItemsRows(menuRes.data)
+      : mockMenuItems;
+
   const coupons: Coupon[] =
     !couponsRes.error && couponsRes.data
-      ? couponsRes.data.map((c) => ({
-          ...c,
-          discount_value: toNumber(c.discount_value),
-          max_discount: c.max_discount !== null ? toNumber(c.max_discount) : null,
-          min_order_amount: toNumber(c.min_order_amount),
-          used_count: toNumber(c.used_count),
-        }))
+      ? couponsRes.data.map(normalizeCouponRow)
       : mockCoupons;
 
   const tables: RestaurantTable[] =
     !tablesRes.error && tablesRes.data && tablesRes.data.length > 0
-      ? tablesRes.data.map((t) => ({
-          ...t,
-          capacity: toNumber(t.capacity, 4),
-          zone: normalizeTableZone(t.zone),
-          occupied_since: t.occupied_since ?? null,
-        }))
+      ? tablesRes.data.map(normalizeTableRow)
       : mockTables;
 
   const orders: Order[] =
     !ordersRes.error && ordersRes.data
-      ? ordersRes.data.map((o) => ({
-          ...o,
-          items: normalizeOrderItems(o.items),
-          subtotal: toNumber(o.subtotal),
-          cgst: toNumber(o.cgst),
-          sgst: toNumber(o.sgst),
-          delivery_fee: toNumber(o.delivery_fee),
-          packaging_fee: toNumber(o.packaging_fee),
-          discount: toNumber(o.discount),
-          grand_total: toNumber(o.grand_total),
-          kot_count: Math.max(1, toNumber(o.kot_count, 1)),
-          payment_breakdown:
-            o.payment_breakdown && typeof o.payment_breakdown === "object"
-              ? o.payment_breakdown
-              : null,
-        }))
+      ? ordersRes.data.map((o) => normalizeOrderRow(o as unknown as Record<string, unknown>))
       : mockOrders;
 
   const reservations: Reservation[] =
     !reservationsRes.error && reservationsRes.data ? reservationsRes.data : mockReservations;
+
+  const gallery: GalleryImage[] =
+    !galleryRes.error && galleryRes.data && galleryRes.data.length > 0
+      ? galleryRes.data
+      : mockGallery;
 
   const reviews: Review[] =
     !reviewsRes.error && reviewsRes.data ? reviewsRes.data : mockReviews;

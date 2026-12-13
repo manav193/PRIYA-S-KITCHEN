@@ -1,0 +1,315 @@
+@import "tailwindcss";
+
+@theme {
+  --color-cream: #faf7f2;
+  --color-sand: #f3ede4;
+  --color-card: #ffffff;
+  --color-ink: #1c1917;
+  --color-ink-soft: #292524;
+  --color-muted: #57534e;
+  --color-subtle: #78716c;
+  --color-brass: #b45309;
+  --color-brass-deep: #92400e;
+  --color-brass-tint: #fbf3e8;
+  --color-line: #e7e5e4;
+  --color-line-strong: #d6d3d1;
+  --color-veg: #1f7a3a;
+  --color-nonveg: #7a3e1d;
+
+  --font-serif: var(--font-cormorant), "Cormorant Garamond", Georgia, serif;
+  --font-sans: var(--font-jakarta), "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+
+  --ease-editorial: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:root {
+  /* Total sticky navbar height — mobile includes the store-status strip. */
+  --nav-h: 104px;
+}
+@media (min-width: 1280px) {
+  :root {
+    --nav-h: 76px;
+  }
+}
+
+html {
+  scroll-behavior: smooth;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  background-color: var(--color-cream);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: var(--color-brass);
+  color: var(--color-cream);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-brass);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@layer components {
+  .container-page {
+    width: 100%;
+    max-width: 80rem;
+    margin-inline: auto;
+    padding-inline: 1.25rem;
+  }
+  @media (min-width: 768px) {
+    .container-page {
+      padding-inline: 2rem;
+    }
+  }
+
+  .eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.75rem;
+    font-family: var(--font-sans);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.24em;
+    text-transform: uppercase;
+    color: var(--color-brass);
+  }
+  .eyebrow-rule::before {
+    content: "";
+    display: inline-block;
+    width: 2rem;
+    height: 1px;
+    background: currentColor;
+  }
+
+  .display {
+    font-family: var(--font-serif);
+    font-weight: 500;
+    letter-spacing: -0.01em;
+    line-height: 1.04;
+  }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.625rem;
+    height: 3rem;
+    padding-inline: 1.75rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    border: 1px solid transparent;
+    transition:
+      background-color 250ms var(--ease-editorial),
+      color 250ms var(--ease-editorial),
+      border-color 250ms var(--ease-editorial);
+    white-space: nowrap;
+  }
+  .btn:disabled,
+  .btn[aria-disabled="true"] {
+    cursor: not-allowed;
+    opacity: 0.45;
+  }
+  .btn-primary {
+    background: var(--color-ink);
+    color: var(--color-cream);
+  }
+  .btn-primary:not(:disabled):hover {
+    background: var(--color-brass);
+  }
+  .btn-brass {
+    background: var(--color-brass);
+    color: #fff;
+  }
+  .btn-brass:not(:disabled):hover {
+    background: var(--color-brass-deep);
+  }
+  .btn-outline {
+    border-color: var(--color-ink);
+    color: var(--color-ink);
+    background: transparent;
+  }
+  .btn-outline:not(:disabled):hover {
+    background: var(--color-ink);
+    color: var(--color-cream);
+  }
+  .btn-outline-light {
+    border-color: rgb(250 247 242 / 0.5);
+    color: var(--color-cream);
+  }
+  .btn-outline-light:hover {
+    background: var(--color-cream);
+    color: var(--color-ink);
+  }
+
+  .link-underline {
+    background-image: linear-gradient(currentColor, currentColor);
+    background-size: 0% 1px;
+    background-position: 0 100%;
+    background-repeat: no-repeat;
+    transition: background-size 300ms var(--ease-editorial);
+  }
+  .link-underline:hover {
+    background-size: 100% 1px;
+  }
+
+  .field {
+    width: 100%;
+    height: 3rem;
+    padding-inline: 1rem;
+    background: var(--color-card);
+    border: 1px solid var(--color-line-strong);
+    color: var(--color-ink);
+    font-size: 0.9375rem;
+    transition: border-color 200ms;
+    border-radius: 0;
+  }
+  .field::placeholder {
+    color: #a8a29e;
+  }
+  .field:hover {
+    border-color: var(--color-subtle);
+  }
+  .field:focus {
+    outline: none;
+    border-color: var(--color-ink);
+  }
+  .field[aria-invalid="true"] {
+    border-color: #b91c1c;
+  }
+  textarea.field {
+    height: auto;
+    padding-block: 0.75rem;
+    resize: vertical;
+  }
+
+  .label {
+    display: block;
+    margin-bottom: 0.5rem;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--color-muted);
+  }
+
+  .no-scrollbar {
+    scrollbar-width: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+@keyframes drawer-in {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-drawer-in {
+  animation: drawer-in 380ms var(--ease-editorial) both;
+}
+.animate-fade-in {
+  animation: fade-in 300ms ease-out both;
+}
+.animate-rise-in {
+  animation: rise-in 500ms var(--ease-editorial) both;
+}
+
+/* ===================================================================== */
+/* 80mm Thermal Printer Styles (KOT Slips & GST Customer Invoices)       */
+/* ===================================================================== */
+#pos-print-root {
+  display: none;
+}
+
+.thermal-paper {
+  font-family: "Courier New", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  color: #000000;
+  background: #ffffff;
+  line-height: 1.35;
+}
+
+@media print {
+  @page {
+    size: 80mm auto;
+    margin: 0;
+  }
+
+  html,
+  body {
+    width: 80mm !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  body > *:not(#pos-print-root) {
+    display: none !important;
+  }
+
+  #pos-print-root {
+    display: block !important;
+    position: static !important;
+    width: 76mm !important;
+    max-width: 76mm !important;
+    margin: 0 auto !important;
+    padding: 2.5mm 1.5mm 5mm !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  #pos-print-root * {
+    background: transparent !important;
+    color: #000000 !important;
+    box-shadow: none !important;
+    text-shadow: none !important;
+  }
+}

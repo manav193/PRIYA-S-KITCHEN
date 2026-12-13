@@ -13,6 +13,7 @@ import {
   LogOut,
   Menu as MenuIcon,
   ReceiptText,
+  RefreshCw,
   RotateCcw,
   SlidersHorizontal,
   Tag,
@@ -40,10 +41,23 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
     reservations,
     reviews,
     isDemoMode,
+    isRefreshing,
+    lastSyncedAt,
+    realtimeConnected,
+    refreshAdminData,
     toast,
     dismissToast,
     resetDemoData,
   } = useAdmin();
+
+  const lastSyncLabel = lastSyncedAt
+    ? new Intl.DateTimeFormat("en-IN", {
+        timeZone: "Asia/Kolkata",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      }).format(new Date(lastSyncedAt))
+    : "—";
 
   const soldOutCount = menuItems.filter((m) => !m.is_available).length;
   const activeCouponsCount = coupons.filter((c) => c.is_active).length;
@@ -241,7 +255,43 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
+            {/* Live Realtime / Polling Sync Badge + Manual Refresh */}
+            <div className="inline-flex items-center border border-line bg-card">
+              <span
+                title={
+                  isDemoMode
+                    ? `Demo Live Sync • Updated ${lastSyncLabel}`
+                    : realtimeConnected
+                      ? `Supabase Realtime + 10s sync active • Updated ${lastSyncLabel}`
+                      : `Auto-sync every 10s • Updated ${lastSyncLabel}`
+                }
+                className="inline-flex items-center gap-2 px-2.5 py-1 text-xs font-medium text-ink"
+              >
+                <span className="relative flex h-2 w-2" aria-hidden="true">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-500 opacity-75" />
+                  <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-600" />
+                </span>
+                <span className="font-semibold text-emerald-900">Live</span>
+                <span className="hidden text-[11px] text-muted sm:inline tabular-nums">
+                  {lastSyncLabel}
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() => void refreshAdminData()}
+                disabled={isRefreshing}
+                aria-label="Refresh admin orders and data now"
+                title="Refresh orders & bookings now"
+                className="inline-flex h-7 w-8 items-center justify-center border-l border-line text-muted transition-colors hover:bg-cream hover:text-ink disabled:opacity-60"
+              >
+                <RefreshCw
+                  className={cn("h-3.5 w-3.5", isRefreshing && "animate-spin text-brass")}
+                  aria-hidden="true"
+                />
+              </button>
+            </div>
+
             <span
               className={cn(
                 "inline-flex items-center gap-2 border px-3 py-1 text-xs font-medium",

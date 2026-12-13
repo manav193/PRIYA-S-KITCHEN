@@ -6,6 +6,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -34,6 +35,13 @@ import {
   subscribeDemoStore,
   writeDemoStore,
 } from "@/lib/demoStore";
+import {
+  normalizeCouponRow,
+  normalizeMenuItemsRows,
+  normalizeOrderRow,
+  normalizeSettingsRow,
+  normalizeTableRow,
+} from "@/lib/normalizers";
 import { calculatePosTotals, generateClientOrderNumber } from "@/lib/posMath";
 import {
   deleteCouponAction,
@@ -94,6 +102,13 @@ interface ToastNotice {
 interface AdminContextValue extends AdminInitialData {
   isDemoMode: boolean;
   isBusy: boolean;
+  isRefreshing: boolean;
+  lastSyncedAt: string | null;
+  realtimeConnected: boolean;
+  chimeMuted: boolean;
+  setChimeMuted: (muted: boolean) => void;
+  playOrderChime: () => void;
+  refreshAdminData: () => Promise<void>;
   toast: ToastNotice | null;
   dismissToast: () => void;
   // Store & coupons & menu
@@ -161,66 +176,48 @@ interface AdminContextValue extends AdminInitialData {
   resetDemoData: () => void;
 }
 
-function normalizeRealtimeOrder(raw: Record<string, unknown>): Order {
-  const rawItems = Array.isArray(raw.items) ? raw.items : [];
-  const items: OrderItem[] = rawItems
-    .filter((v): v is Record<string, unknown> => Boolean(v && typeof v === "object"))
-    .map((v, idx) => ({
-      line_id: typeof v.line_id === "string" && v.line_id ? v.line_id : `rt-${idx + 1}`,
-      item_id: typeof v.item_id === "string" ? v.item_id : "",
-      name: typeof v.name === "string" ? v.name : "Item",
-      variant_label:
-        typeof v.variant_label === "string" && v.variant_label
-          ? v.variant_label
-          : "Standard",
-      price: Number(v.price) || 0,
-      qty: Math.max(1, Number(v.qty ?? 1)),
-      notes: typeof v.notes === "string" ? v.notes : "",
-      kot_batch: Math.max(1, Number(v.kot_batch ?? 1)),
-      added_at: typeof v.added_at === "string" ? v.added_at : new Date().toISOString(),
-      is_veg: typeof v.is_veg === "boolean" ? v.is_veg : undefined,
-    }));
+function triggerWebAudioChime(ctxRef: React.MutableRefObject<AudioContext | null>) {
+  if (typeof window === "undefined") return;
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) return;
 
-  return {
-    id: String(raw.id),
-    order_number: String(raw.order_number ?? ""),
-    order_type: (raw.order_type as Order["order_type"]) ?? "online_delivery",
-    table_id: typeof raw.table_id === "string" ? raw.table_id : null,
-    customer_name: typeof raw.customer_name === "string" ? raw.customer_name : "",
-    customer_phone: typeof raw.customer_phone === "string" ? raw.customer_phone : "",
-    delivery_address:
-      typeof raw.delivery_address === "string" ? raw.delivery_address : null,
-    delivery_lat: typeof raw.delivery_lat === "number" ? raw.delivery_lat : null,
-    delivery_lng: typeof raw.delivery_lng === "number" ? raw.delivery_lng : null,
-    distance_km: typeof raw.distance_km === "number" ? raw.distance_km : null,
-    items,
-    subtotal: Number(raw.subtotal) || 0,
-    cgst: Number(raw.cgst) || 0,
-    sgst: Number(raw.sgst) || 0,
-    delivery_fee: Number(raw.delivery_fee) || 0,
-    packaging_fee: Number(raw.packaging_fee) || 0,
-    discount: Number(raw.discount) || 0,
-    grand_total: Number(raw.grand_total) || 0,
-    payment_status: (raw.payment_status as Order["payment_status"]) ?? "pending",
-    payment_method: (raw.payment_method as Order["payment_method"]) ?? "cash",
-    payment_breakdown:
-      raw.payment_breakdown && typeof raw.payment_breakdown === "object"
-        ? (raw.payment_breakdown as PaymentBreakdown)
-        : null,
-    kot_count: Math.max(1, Number(raw.kot_count) || 1),
-    razorpay_order_id:
-      typeof raw.razorpay_order_id === "string" ? raw.razorpay_order_id : null,
-    razorpay_payment_id:
-      typeof raw.razorpay_payment_id === "string" ? raw.razorpay_payment_id : null,
-    order_status: (raw.order_status as Order["order_status"]) ?? "preparing",
-    rapido_tracking_url:
-      typeof raw.rapido_tracking_url === "string" ? raw.rapido_tracking_url : null,
-    rider_phone: typeof raw.rider_phone === "string" ? raw.rider_phone : null,
-    created_at:
-      typeof raw.created_at === "string" ? raw.created_at : new Date().toISOString(),
-    updated_at:
-      typeof raw.updated_at === "string" ? raw.updated_at : new Date().toISOString(),
-  };
+  try {
+    if (!ctxRef.current) {
+      ctxRef.current = new AudioCtx();
+    }
+    const ctx = ctxRef.current;
+    if (ctx.state === "suspended") {
+      void ctx.resume();
+    }
+
+    const now = ctx.currentTime;
+    const notes = [659.25, 987.77]; // E5 -> B5
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, now + idx * 0.14);
+      gain.gain.setValueAtTime(0.001, now + idx * 0.14);
+      gain.gain.exponentialRampToValueAtTime(0.14, now + idx * 0.14 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.14 + 0.55);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + idx * 0.14);
+      osc.stop(now + idx * 0.14 + 0.58);
+    });
+  } catch {
+    // Ignore browser autoplay restrictions before first user interaction
+  }
+}
+
+function isNewPaidOnlineOrder(order: Order): boolean {
+  return (
+    (order.order_type === "online_delivery" || order.order_type === "takeaway") &&
+    order.payment_status === "paid" &&
+    (order.order_status === "preparing" || order.order_status === "running")
+  );
 }
 
 const AdminContext = createContext<AdminContextValue | null>(null);
@@ -244,10 +241,56 @@ export function AdminProvider({
   const [reviews, setReviews] = useState<Review[]>(initial.reviews);
 
   const [isBusy, setIsBusy] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [realtimeConnected, setRealtimeConnected] = useState(false);
+  const [chimeMuted, setChimeMuted] = useState(false);
   const [toast, setToast] = useState<ToastNotice | null>(null);
+
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const chimeMutedRef = useRef(chimeMuted);
+  chimeMutedRef.current = chimeMuted;
+
+  const seenPaidOrderIdsRef = useRef<Set<string>>(
+    new Set(initial.orders.filter(isNewPaidOnlineOrder).map((o) => o.id)),
+  );
+  const refreshInFlightRef = useRef(false);
 
   const notify = useCallback((message: string, tone: "success" | "error" = "success") => {
     setToast({ id: Date.now(), tone, message });
+  }, []);
+
+  const playOrderChime = useCallback(() => {
+    triggerWebAudioChime(audioCtxRef);
+  }, []);
+
+  const announceNewPaidOrders = useCallback(
+    (incomingOrders: Order[]) => {
+      const newlyArrived = incomingOrders.filter(
+        (o) => isNewPaidOnlineOrder(o) && !seenPaidOrderIdsRef.current.has(o.id),
+      );
+      if (newlyArrived.length === 0) return;
+
+      for (const o of newlyArrived) {
+        seenPaidOrderIdsRef.current.add(o.id);
+      }
+
+      if (!chimeMutedRef.current) {
+        triggerWebAudioChime(audioCtxRef);
+      }
+
+      const latest = newlyArrived[0];
+      notify(
+        newlyArrived.length === 1
+          ? `New prepaid order ${latest.order_number} from ${latest.customer_name} (₹${latest.grand_total})!`
+          : `${newlyArrived.length} new prepaid online orders received!`,
+      );
+    },
+    [notify],
+  );
+
+  useEffect(() => {
+    setLastSyncedAt(new Date().toISOString());
   }, []);
 
   useEffect(() => {
@@ -255,6 +298,106 @@ export function AdminProvider({
     const t = window.setTimeout(() => setToast(null), 4000);
     return () => window.clearTimeout(t);
   }, [toast]);
+
+  const refreshAdminData = useCallback(async () => {
+    if (refreshInFlightRef.current) return;
+    refreshInFlightRef.current = true;
+    setIsRefreshing(true);
+
+    try {
+      if (isDemoMode) {
+        const stored = readDemoStore();
+        if (stored.settings) setSettings(stored.settings);
+        if (stored.menuItems) setMenuItems(stored.menuItems);
+        if (stored.coupons) setCoupons(stored.coupons);
+        if (stored.tables) setTables(stored.tables);
+        if (stored.orders) {
+          setOrders(stored.orders);
+          announceNewPaidOrders(stored.orders);
+        }
+        if (stored.reservations) setReservations(stored.reservations);
+        if (stored.gallery) setGallery(stored.gallery);
+        if (stored.reviews) setReviews(stored.reviews);
+        setLastSyncedAt(new Date().toISOString());
+        return;
+      }
+
+      const supabase = createBrowserSupabase();
+      if (!supabase) return;
+
+      const [
+        ordersRes,
+        reservationsRes,
+        reviewsRes,
+        menuRes,
+        settingsRes,
+        couponsRes,
+        tablesRes,
+      ] = await Promise.all([
+        supabase
+          .from("orders")
+          .select("*")
+          .order("created_at", { ascending: false })
+          .limit(200),
+        supabase
+          .from("reservations")
+          .select("*")
+          .order("reservation_date", { ascending: true })
+          .order("created_at", { ascending: false }),
+        supabase
+          .from("reviews")
+          .select("*")
+          .order("created_at", { ascending: false }),
+        supabase
+          .from("menu_items")
+          .select("*")
+          .order("created_at", { ascending: true })
+          .order("name", { ascending: true }),
+        supabase.from("settings").select("*").limit(1).maybeSingle(),
+        supabase
+          .from("coupons")
+          .select("*")
+          .order("created_at", { ascending: false }),
+        supabase
+          .from("restaurant_tables")
+          .select("*")
+          .order("created_at", { ascending: true }),
+      ]);
+
+      if (!ordersRes.error && ordersRes.data) {
+        const normalizedOrders = ordersRes.data.map((o) =>
+          normalizeOrderRow(o as unknown as Record<string, unknown>),
+        );
+        setOrders(normalizedOrders);
+        announceNewPaidOrders(normalizedOrders);
+      }
+      if (!reservationsRes.error && reservationsRes.data) {
+        setReservations(reservationsRes.data);
+      }
+      if (!reviewsRes.error && reviewsRes.data) {
+        setReviews(reviewsRes.data);
+      }
+      if (!menuRes.error && menuRes.data && menuRes.data.length > 0) {
+        setMenuItems(normalizeMenuItemsRows(menuRes.data));
+      }
+      if (!settingsRes.error && settingsRes.data) {
+        setSettings(
+          normalizeSettingsRow(settingsRes.data as unknown as Record<string, unknown>),
+        );
+      }
+      if (!couponsRes.error && couponsRes.data) {
+        setCoupons(couponsRes.data.map(normalizeCouponRow));
+      }
+      if (!tablesRes.error && tablesRes.data && tablesRes.data.length > 0) {
+        setTables(tablesRes.data.map(normalizeTableRow));
+      }
+
+      setLastSyncedAt(new Date().toISOString());
+    } finally {
+      refreshInFlightRef.current = false;
+      setIsRefreshing(false);
+    }
+  }, [isDemoMode, announceNewPaidOrders]);
 
   // Hydrate & sync Demo Preview Mode overrides from localStorage
   useEffect(() => {
@@ -265,52 +408,90 @@ export function AdminProvider({
       if (stored.menuItems) setMenuItems(stored.menuItems);
       if (stored.coupons) setCoupons(stored.coupons);
       if (stored.tables) setTables(stored.tables);
-      if (stored.orders) setOrders(stored.orders);
+      if (stored.orders) {
+        setOrders(stored.orders);
+        announceNewPaidOrders(stored.orders);
+      }
       if (stored.reservations) setReservations(stored.reservations);
       if (stored.gallery) setGallery(stored.gallery);
       if (stored.reviews) setReviews(stored.reviews);
+      setLastSyncedAt(new Date().toISOString());
     };
     sync();
     return subscribeDemoStore(sync);
-  }, [isDemoMode]);
+  }, [isDemoMode, announceNewPaidOrders]);
 
-  // Supabase Realtime subscription on `orders` when connected
+  // Supabase Realtime (`admin-live-sync`) + 10s visible fallback polling + focus sync
   useEffect(() => {
     if (isDemoMode) return;
     const supabase = createBrowserSupabase();
     if (!supabase) return;
 
+    let debounceTimer: number | null = null;
+    const scheduleRefresh = () => {
+      if (debounceTimer !== null) {
+        window.clearTimeout(debounceTimer);
+      }
+      debounceTimer = window.setTimeout(() => {
+        debounceTimer = null;
+        void refreshAdminData();
+      }, 300);
+    };
+
     const channel = supabase
-      .channel("admin-orders-realtime")
+      .channel("admin-live-sync")
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "orders" },
         (payload) => {
-          if (payload.eventType === "DELETE") {
-            const oldId = (payload.old as Record<string, unknown> | null)?.id;
-            if (typeof oldId === "string") {
-              setOrders((prev) => prev.filter((o) => o.id !== oldId));
-            }
-            return;
+          if (
+            (payload.eventType === "INSERT" || payload.eventType === "UPDATE") &&
+            payload.new &&
+            typeof payload.new === "object"
+          ) {
+            const incoming = normalizeOrderRow(payload.new as Record<string, unknown>);
+            announceNewPaidOrders([incoming]);
           }
-
-          if (!payload.new || typeof payload.new !== "object") return;
-          const incoming = normalizeRealtimeOrder(payload.new as Record<string, unknown>);
-          setOrders((prev) => {
-            const exists = prev.some((o) => o.id === incoming.id);
-            if (exists) {
-              return prev.map((o) => (o.id === incoming.id ? incoming : o));
-            }
-            return [incoming, ...prev];
-          });
+          scheduleRefresh();
         },
       )
-      .subscribe();
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "reservations" },
+        () => {
+          scheduleRefresh();
+        },
+      )
+      .subscribe((status) => {
+        setRealtimeConnected(status === "SUBSCRIBED");
+      });
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void refreshAdminData();
+      }
+    }, 10_000);
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === "visible") {
+        void refreshAdminData();
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
+    window.addEventListener("focus", handleVisibilityOrFocus);
 
     return () => {
-      supabase.removeChannel(channel);
+      if (debounceTimer !== null) {
+        window.clearTimeout(debounceTimer);
+      }
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
+      window.removeEventListener("focus", handleVisibilityOrFocus);
+      setRealtimeConnected(false);
+      void supabase.removeChannel(channel);
     };
-  }, [isDemoMode]);
+  }, [isDemoMode, refreshAdminData, announceNewPaidOrders]);
 
   /* ------------------------------------------------------------------ */
   /* Store Settings, Coupons, Menu & Operations                         */
@@ -1323,6 +1504,13 @@ export function AdminProvider({
       reviews,
       isDemoMode,
       isBusy,
+      isRefreshing,
+      lastSyncedAt,
+      realtimeConnected,
+      chimeMuted,
+      setChimeMuted,
+      playOrderChime,
+      refreshAdminData,
       toast,
       dismissToast: () => setToast(null),
       saveSettings,
@@ -1362,6 +1550,12 @@ export function AdminProvider({
       reviews,
       isDemoMode,
       isBusy,
+      isRefreshing,
+      lastSyncedAt,
+      realtimeConnected,
+      chimeMuted,
+      playOrderChime,
+      refreshAdminData,
       toast,
       saveSettings,
       toggleOnlineOrders,

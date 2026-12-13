@@ -11,6 +11,7 @@ import {
   Clock,
   Copy,
   MapPin,
+  Navigation,
   Phone,
   Printer,
   Send,
@@ -33,6 +34,8 @@ function OnlineOrderCard({
   nowMs,
   isBusy,
   restaurantName,
+  kitchenLat,
+  kitchenLng,
   onDispatch,
   onPrintSlip,
 }: {
@@ -40,6 +43,8 @@ function OnlineOrderCard({
   nowMs: number;
   isBusy: boolean;
   restaurantName: string;
+  kitchenLat: number;
+  kitchenLng: number;
   onDispatch: (input: {
     orderId: string;
     orderStatus: Order["order_status"];
@@ -50,40 +55,100 @@ function OnlineOrderCard({
 }) {
   const [trackingUrl, setTrackingUrl] = useState(order.rapido_tracking_url ?? "");
   const [riderPhone, setRiderPhone] = useState(order.rider_phone ?? "");
-  const [copied, setCopied] = useState(false);
+  const [riderWaInput, setRiderWaInput] = useState(order.rider_phone ?? "");
+  const [riderWaError, setRiderWaError] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<"address" | "phone" | "pin" | "rapido" | null>(
+    null,
+  );
+  const [rapidoReadyNote, setRapidoReadyNote] = useState(false);
 
   useEffect(() => {
     setTrackingUrl(order.rapido_tracking_url ?? "");
     setRiderPhone(order.rider_phone ?? "");
+    if (order.rider_phone) {
+      setRiderWaInput(order.rider_phone);
+    }
   }, [order.rapido_tracking_url, order.rider_phone]);
 
   const isDelivery = order.order_type === "online_delivery";
   const hasPin =
     typeof order.delivery_lat === "number" && typeof order.delivery_lng === "number";
-  const googleMapsUrl = hasPin
-    ? `https://www.google.com/maps?q=${order.delivery_lat},${order.delivery_lng}`
-    : order.delivery_address
-      ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(order.delivery_address)}`
-      : null;
+  const exactPinUrl =
+    order.delivery_maps_url ||
+    (hasPin
+      ? `https://www.google.com/maps?q=${order.delivery_lat},${order.delivery_lng}`
+      : order.delivery_address
+        ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(order.delivery_address)}`
+        : null);
+  const routeFromKitchenUrl = hasPin
+    ? `https://www.google.com/maps/dir/?api=1&origin=${kitchenLat},${kitchenLng}&destination=${order.delivery_lat},${order.delivery_lng}`
+    : null;
 
-  const handleCopyAddress = async () => {
-    const lines = [
+  const fullDropAddress = [
+    order.delivery_address ?? "",
+    order.delivery_landmark ? `Landmark: ${order.delivery_landmark}` : "",
+  ]
+    .filter(Boolean)
+    .join(" • ");
+
+  const copyText = async (
+    text: string,
+    key: "address" | "phone" | "pin" | "rapido",
+  ) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      window.setTimeout(() => {
+        setCopiedKey((curr) => (curr === key ? null : curr));
+      }, 2200);
+    } catch {
+      // Clipboard blocked in non-HTTPS fallback ignored
+    }
+  };
+
+  const handleCopyAndOpenRapido = async () => {
+    const summaryLines = [
       `Order: ${order.order_number}`,
-      `Customer: ${order.customer_name} (${order.customer_phone})`,
-      order.delivery_address ? `Address: ${order.delivery_address}` : "",
-      hasPin ? `GPS Pin: ${order.delivery_lat}, ${order.delivery_lng}` : "",
-      googleMapsUrl ? `Map: ${googleMapsUrl}` : "",
+      order.delivery_address ? `Drop Address: ${order.delivery_address}` : "",
+      order.delivery_landmark ? `Landmark: ${order.delivery_landmark}` : "",
+      `Receiver Name: ${order.customer_name}`,
+      `Receiver Phone: ${order.customer_phone}`,
+      exactPinUrl ? `Google Maps Pin: ${exactPinUrl}` : "",
     ]
       .filter(Boolean)
       .join("\n");
 
-    try {
-      await navigator.clipboard.writeText(lines);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2200);
-    } catch {
-      // Fallback ignored
+    await copyText(summaryLines, "rapido");
+    setRapidoReadyNote(true);
+    window.open("https://www.rapido.bike/", "_blank", "noopener,noreferrer");
+  };
+
+  const handleSendPinToRiderWhatsApp = () => {
+    const digits = riderWaInput.replace(/\D/g, "");
+    const tenDigits = digits.length >= 10 ? digits.slice(-10) : "";
+    if (tenDigits.length !== 10) {
+      setRiderWaError("Enter a valid 10-digit rider mobile number.");
+      return;
     }
+    setRiderWaError(null);
+
+    const riderMsg = [
+      `*${restaurantName} — Delivery Pickup (${order.order_number})*`,
+      `Customer: ${order.customer_name}`,
+      `Customer Phone: ${order.customer_phone}`,
+      order.delivery_address ? `Drop Address: ${order.delivery_address}` : "",
+      order.delivery_landmark ? `Landmark: ${order.delivery_landmark}` : "",
+      order.distance_km !== null ? `Distance: ${order.distance_km.toFixed(1)} km` : "",
+      exactPinUrl ? `Exact Google Maps Pin: ${exactPinUrl}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    window.open(
+      `https://wa.me/91${tenDigits}?text=${encodeURIComponent(riderMsg)}`,
+      "_blank",
+      "noopener,noreferrer",
+    );
   };
 
   const whatsappTrackingMessage = [
@@ -148,15 +213,12 @@ function OnlineOrderCard({
 
       {/* Main Content Grid */}
       <div className="grid gap-6 p-5 sm:p-6 lg:grid-cols-12">
-        {/* Left: Customer, Address & Rapido Helper Buttons (5 cols) */}
-        <div className="space-y-4 lg:col-span-5">
+        {/* Left: Customer & Rider / Rapido Dispatch Kit (5 cols) */}
+        <div className="space-y-3.5 lg:col-span-5">
           <div className="border border-line bg-cream/40 p-4">
-            <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-brass">
-              Customer &amp; Drop Point
-            </p>
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-              <p className="font-serif text-xl font-semibold text-ink">
-                {order.customer_name}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-brass">
+                {isDelivery ? "Rider / Rapido Dispatch" : "Customer & Counter Pickup"}
               </p>
               {order.customer_phone && (
                 <a
@@ -169,15 +231,176 @@ function OnlineOrderCard({
               )}
             </div>
 
+            <p className="mt-1.5 font-serif text-xl font-semibold text-ink">
+              {order.customer_name}
+            </p>
+
             {isDelivery ? (
-              <div className="mt-3 flex items-start gap-2 text-xs leading-relaxed text-muted">
-                <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brass" />
-                <div>
-                  <p className="text-ink">{order.delivery_address}</p>
-                  {hasPin && (
-                    <p className="mt-0.5 font-mono text-[11px] text-subtle">
-                      Pin: {order.delivery_lat?.toFixed(5)}, {order.delivery_lng?.toFixed(5)}
+              <div className="mt-3 space-y-2.5 text-xs">
+                <div className="flex items-start gap-2 leading-relaxed text-muted">
+                  <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brass" />
+                  <div className="space-y-1">
+                    <p className="font-medium text-ink">{order.delivery_address}</p>
+                    {order.delivery_landmark && (
+                      <p className="text-muted">
+                        <span className="font-semibold text-ink">Landmark:</span>{" "}
+                        {order.delivery_landmark}
+                      </p>
+                    )}
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-subtle">
+                      {order.distance_km !== null && (
+                        <span>{order.distance_km.toFixed(1)} km from kitchen</span>
+                      )}
+                      {hasPin && (
+                        <span>
+                          Coords: {order.delivery_lat?.toFixed(5)},{" "}
+                          {order.delivery_lng?.toFixed(5)}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Map Links: Open Exact Pin + Route from Kitchen */}
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {exactPinUrl && (
+                    <a
+                      href={exactPinUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex h-8 items-center gap-1.5 border border-line-strong bg-card px-2.5 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-ink hover:border-ink"
+                    >
+                      <MapPin className="h-3 w-3 text-brass" />
+                      Open Exact Pin
+                      <ArrowUpRight className="h-3 w-3 text-brass" />
+                    </a>
+                  )}
+                  {routeFromKitchenUrl && (
+                    <a
+                      href={routeFromKitchenUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex h-8 items-center gap-1.5 border border-line-strong bg-card px-2.5 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-ink hover:border-ink"
+                    >
+                      <Navigation className="h-3 w-3 text-brass" />
+                      Route from Kitchen
+                      <ArrowUpRight className="h-3 w-3 text-brass" />
+                    </a>
+                  )}
+                </div>
+
+                {/* Quick 1-Click Copy Chips */}
+                <div className="flex flex-wrap gap-1.5 border-t border-line pt-2.5">
+                  <button
+                    type="button"
+                    onClick={() => void copyText(fullDropAddress, "address")}
+                    className="inline-flex h-7 items-center gap-1 border border-line bg-card px-2 text-[10px] font-semibold uppercase tracking-[0.1em] text-muted hover:border-ink hover:text-ink"
+                  >
+                    {copiedKey === "address" ? (
+                      <>
+                        <Check className="h-3 w-3 text-emerald-700" />
+                        Copied!
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3 w-3 text-brass" />
+                        Copy Address
+                      </>
+                    )}
+                  </button>
+
+                  {order.customer_phone && (
+                    <button
+                      type="button"
+                      onClick={() => void copyText(order.customer_phone, "phone")}
+                      className="inline-flex h-7 items-center gap-1 border border-line bg-card px-2 text-[10px] font-semibold uppercase tracking-[0.1em] text-muted hover:border-ink hover:text-ink"
+                    >
+                      {copiedKey === "phone" ? (
+                        <>
+                          <Check className="h-3 w-3 text-emerald-700" />
+                          Copied!
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3 w-3 text-brass" />
+                          Copy Phone
+                        </>
+                      )}
+                    </button>
+                  )}
+
+                  {exactPinUrl && (
+                    <button
+                      type="button"
+                      onClick={() => void copyText(exactPinUrl, "pin")}
+                      className="inline-flex h-7 items-center gap-1 border border-line bg-card px-2 text-[10px] font-semibold uppercase tracking-[0.1em] text-muted hover:border-ink hover:text-ink"
+                    >
+                      {copiedKey === "pin" ? (
+                        <>
+                          <Check className="h-3 w-3 text-emerald-700" />
+                          Copied!
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3 w-3 text-brass" />
+                          Copy Pin Link
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
+
+                {/* Primary Rapido Copy & Open Action */}
+                <div className="border-t border-line pt-2.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyAndOpenRapido()}
+                    className="btn btn-brass h-9 w-full px-3 text-[11px]"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                    {copiedKey === "rapido"
+                      ? "Copied! Opening Rapido..."
+                      : "Copy Dispatch Details & Open Rapido"}
+                    <ArrowUpRight className="h-3.5 w-3.5" />
+                  </button>
+                  {rapidoReadyNote && (
+                    <p className="mt-1.5 text-[11px] font-medium text-emerald-900">
+                      Dispatch details copied &mdash; ready to paste in Rapido Parcel.
                     </p>
+                  )}
+                </div>
+
+                {/* Send Exact Pin to Rider (WhatsApp) Mini-Bar */}
+                <div className="border-t border-line pt-2.5">
+                  <label
+                    htmlFor={`wa-rdr-${order.id}`}
+                    className="text-[10px] font-semibold uppercase tracking-[0.14em] text-subtle"
+                  >
+                    Send Exact Pin to Rider (WhatsApp)
+                  </label>
+                  <div className="mt-1.5 flex gap-2">
+                    <input
+                      id={`wa-rdr-${order.id}`}
+                      type="tel"
+                      value={riderWaInput}
+                      onChange={(e) => {
+                        setRiderWaInput(e.target.value);
+                        if (riderWaError) setRiderWaError(null);
+                      }}
+                      placeholder="10-digit Rapido rider mobile"
+                      className="h-8 flex-1 border border-line-strong bg-card px-2.5 text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleSendPinToRiderWhatsApp}
+                      className="inline-flex h-8 shrink-0 items-center gap-1.5 border border-ink bg-ink px-3 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-cream hover:border-brass hover:bg-brass"
+                    >
+                      <Send className="h-3 w-3" />
+                      Send
+                    </button>
+                  </div>
+                  {riderWaError && (
+                    <p className="mt-1 text-[11px] text-red-800">{riderWaError}</p>
                   )}
                 </div>
               </div>
@@ -188,49 +411,14 @@ function OnlineOrderCard({
             )}
           </div>
 
-          {/* Rapido Helper Actions */}
-          <div className="flex flex-wrap gap-2">
-            {isDelivery && (
-              <button
-                type="button"
-                onClick={handleCopyAddress}
-                className="inline-flex h-9 items-center gap-1.5 border border-line-strong bg-card px-3 text-[11px] font-semibold uppercase tracking-[0.13em] text-ink hover:border-ink"
-              >
-                {copied ? (
-                  <>
-                    <Check className="h-3.5 w-3.5 text-emerald-700" />
-                    Copied!
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-3.5 w-3.5 text-brass" />
-                    Copy Address &amp; Pin
-                  </>
-                )}
-              </button>
-            )}
-
-            {isDelivery && googleMapsUrl && (
-              <a
-                href={googleMapsUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex h-9 items-center gap-1.5 border border-line-strong bg-card px-3 text-[11px] font-semibold uppercase tracking-[0.13em] text-ink hover:border-ink"
-              >
-                Open in Google Maps
-                <ArrowUpRight className="h-3.5 w-3.5 text-brass" />
-              </a>
-            )}
-
-            <button
-              type="button"
-              onClick={() => onPrintSlip(order)}
-              className="inline-flex h-9 items-center gap-1.5 border border-ink bg-card px-3 text-[11px] font-semibold uppercase tracking-[0.13em] text-ink hover:bg-ink hover:text-cream"
-            >
-              <Printer className="h-3.5 w-3.5" />
-              Print 80mm Slip
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => onPrintSlip(order)}
+            className="inline-flex h-9 items-center gap-1.5 border border-ink bg-card px-3 text-[11px] font-semibold uppercase tracking-[0.13em] text-ink hover:bg-ink hover:text-cream"
+          >
+            <Printer className="h-3.5 w-3.5" />
+            Print 80mm Slip
+          </button>
         </div>
 
         {/* Middle: Itemized Dishes & Kitchen Notes (4 cols) */}
@@ -578,6 +766,8 @@ export default function OnlineOrdersClient() {
               nowMs={nowMs}
               isBusy={isBusy}
               restaurantName={settings.restaurant_name}
+              kitchenLat={settings.lat}
+              kitchenLng={settings.lng}
               onDispatch={dispatchOnlineOrder}
               onPrintSlip={(ord) => setPrintOrder(ord)}
             />

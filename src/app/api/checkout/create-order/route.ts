@@ -24,6 +24,8 @@ interface CreateOrderRequestBody {
   deliveryAddress?: string | null;
   deliveryLat?: number | null;
   deliveryLng?: number | null;
+  deliveryMapsUrl?: string | null;
+  deliveryLandmark?: string | null;
   couponCode?: string | null;
   items?: CreateOrderItemInput[];
 }
@@ -167,6 +169,8 @@ export async function POST(request: Request) {
   let deliveryAddress: string | null = null;
   let deliveryLat: number | null = null;
   let deliveryLng: number | null = null;
+  let deliveryMapsUrl: string | null = null;
+  let deliveryLandmark: string | null = null;
   let distanceKm: number | null = null;
   let deliveryFee = 0;
 
@@ -188,6 +192,12 @@ export async function POST(request: Request) {
         { status: 400 },
       );
     }
+
+    const rawMapsUrl = (body.deliveryMapsUrl ?? "").trim();
+    deliveryMapsUrl = rawMapsUrl.startsWith("https://www.google.com/maps")
+      ? rawMapsUrl
+      : `https://www.google.com/maps?q=${deliveryLat},${deliveryLng}`;
+    deliveryLandmark = (body.deliveryLandmark ?? "").trim().slice(0, 160) || null;
 
     distanceKm = calculateDistanceKm(settings.lat, settings.lng, deliveryLat, deliveryLng);
     const deliveryEval = evaluateDelivery(distanceKm, subtotal, settings);
@@ -223,6 +233,8 @@ export async function POST(request: Request) {
     deliveryAddress,
     deliveryLat,
     deliveryLng,
+    deliveryMapsUrl,
+    deliveryLandmark,
     distanceKm,
     items: canonicalItems,
     subtotal,

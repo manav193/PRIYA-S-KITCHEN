@@ -31,7 +31,7 @@ import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { cn, formatINR, formatINRPrecise } from "@/lib/format";
 import VegMark from "@/components/ui/VegMark";
 import LeafletMapPicker, {
-  HYDERABAD_NEIGHBORHOOD_PRESETS,
+  type PinSource,
 } from "@/components/checkout/LeafletMapPicker";
 import type { Order } from "@/types/database";
 
@@ -67,6 +67,8 @@ interface CreateOrderResponse {
     deliveryAddress: string | null;
     deliveryLat: number | null;
     deliveryLng: number | null;
+    deliveryMapsUrl?: string | null;
+    deliveryLandmark?: string | null;
     distanceKm: number | null;
     items: Array<{
       item_id: string;
@@ -126,15 +128,15 @@ export default function CheckoutFlow() {
   const [houseFlat, setHouseFlat] = useState("");
   const [landmark, setLandmark] = useState("");
 
-  // Map pin state (defaults to Dilsukhnagar)
-  const [selectedPresetId, setSelectedPresetId] = useState<string>("dilsukhnagar");
-  const [pinCoords, setPinCoords] = useState<{ lat: number; lng: number }>({
-    lat: HYDERABAD_NEIGHBORHOOD_PRESETS[0].lat,
-    lng: HYDERABAD_NEIGHBORHOOD_PRESETS[0].lng,
-  });
-  const [pinnedLabel, setPinnedLabel] = useState<string>(
-    HYDERABAD_NEIGHBORHOOD_PRESETS[0].name,
-  );
+  // Map pin state (must be actively locked via GPS, map tap/drag, search, or preset)
+  const [pinLocked, setPinLocked] = useState(false);
+  const [pinSource, setPinSource] = useState<PinSource | "none">("none");
+  const [selectedPresetId, setSelectedPresetId] = useState<string>("");
+  const [pinCoords, setPinCoords] = useState<{ lat: number; lng: number }>(() => ({
+    lat: settings.lat,
+    lng: settings.lng,
+  }));
+  const [pinnedLabel, setPinnedLabel] = useState<string>("Priya's Kitchen (Dilsukhnagar)");
 
   // Promo input
   const [promoInput, setPromoInput] = useState("");
@@ -278,9 +280,20 @@ export default function CheckoutFlow() {
     }
 
     let combinedAddress: string | null = null;
+    let deliveryMapsUrl: string | null = null;
+    const trimmedLandmark = landmark.trim();
+
     if (orderType === "online_delivery") {
+      if (!pinLocked || !Number.isFinite(pinCoords.lat) || !Number.isFinite(pinCoords.lng)) {
+        setErrorMsg(
+          "Please lock your exact delivery pin first using 'Use My Exact GPS Location', address search, or tapping/dragging the map pin.",
+        );
+        return;
+      }
       if (houseFlat.trim().length < 5) {
-        setErrorMsg("Please enter your House / Flat No. and Street (at least 5 characters).");
+        setErrorMsg(
+          "Please enter your House / Flat / Floor No. & Street (at least 5 characters).",
+        );
         return;
       }
       if (!deliveryEval.deliverable) {
@@ -289,11 +302,11 @@ export default function CheckoutFlow() {
       }
       combinedAddress = [
         houseFlat.trim(),
-        landmark.trim() ? `Near ${landmark.trim()}` : "",
         pinnedLabel && pinnedLabel !== "Pinned map location" ? pinnedLabel : "",
       ]
         .filter(Boolean)
         .join(", ");
+      deliveryMapsUrl = `https://www.google.com/maps?q=${pinCoords.lat},${pinCoords.lng}`;
     }
 
     setSubmitting(true);
@@ -308,6 +321,9 @@ export default function CheckoutFlow() {
           deliveryAddress: combinedAddress,
           deliveryLat: orderType === "online_delivery" ? pinCoords.lat : null,
           deliveryLng: orderType === "online_delivery" ? pinCoords.lng : null,
+          deliveryMapsUrl,
+          deliveryLandmark:
+            orderType === "online_delivery" ? trimmedLandmark || null : null,
           couponCode: couponEval?.valid ? couponEval.coupon.code : null,
           items: lines.map((l) => ({
             menuItemId: l.menuItemId,
@@ -602,16 +618,62 @@ export default function CheckoutFlow() {
               </div>
 
               <div className="mt-5 space-y-4">
+                {/* Visual Exact Pin Lock Status Badge */}
+                <div
+                  className={cn(
+                    "flex flex-wrap items-center justify-between gap-2 border px-3.5 py-2.5 text-xs",
+                    pinLocked
+                      ? pinSource === "gps"
+                        ? "border-emerald-700/35 bg-emerald-950/[0.06] text-emerald-950"
+                        : "border-brass/40 bg-brass-tint text-ink"
+                      : "border-amber-700/40 bg-amber-950/[0.05] text-amber-950",
+                  )}
+                >
+                  <div className="flex items-center gap-2">
+                    <MapPin
+                      className={cn(
+                        "h-4 w-4 shrink-0",
+                        pinLocked
+                          ? pinSource === "gps"
+                            ? "text-emerald-700"
+                            : "text-brass"
+                          : "text-amber-700",
+                      )}
+                    />
+                    {pinLocked ? (
+                      <span className="font-semibold">
+                        {pinSource === "gps" ? "Exact GPS Pin Locked" : "Exact Map Pin Locked"} (
+                        <span className="font-mono">
+                          {pinCoords.lat.toFixed(5)}, {pinCoords.lng.toFixed(5)}
+                        </span>
+                        ) &bull; {distanceKm.toFixed(1)} km from {settings.restaurant_name}
+                      </span>
+                    ) : (
+                      <span className="font-semibold">
+                        Pin Required &mdash; Tap &ldquo;Use My Exact GPS Location&rdquo;, search
+                        your area, or tap/drag the map pin before payment
+                      </span>
+                    )}
+                  </div>
+                  {pinLocked && (
+                    <span className="text-[11px] font-medium text-muted">{pinnedLabel}</span>
+                  )}
+                </div>
+
                 <LeafletMapPicker
                   originLat={settings.lat}
                   originLng={settings.lng}
                   maxRadiusKm={settings.max_delivery_radius_km}
                   lat={pinCoords.lat}
                   lng={pinCoords.lng}
+                  pinLocked={pinLocked}
+                  pinSource={pinSource}
                   selectedPresetId={selectedPresetId}
-                  onSelectLocation={({ lat, lng, label, presetId }) => {
+                  onSelectLocation={({ lat, lng, label, presetId, source }) => {
                     setPinCoords({ lat, lng });
                     setPinnedLabel(label);
+                    setPinLocked(true);
+                    setPinSource(source);
                     if (presetId) setSelectedPresetId(presetId);
                     if (errorMsg) setErrorMsg(null);
                   }}
@@ -648,11 +710,11 @@ export default function CheckoutFlow() {
                   </p>
                 )}
 
-                {/* House/Flat & Landmark Inputs */}
+                {/* House/Flat/Floor & Nearby Landmark Inputs */}
                 <div className="grid gap-4 pt-1 sm:grid-cols-2">
                   <div>
                     <label htmlFor="chk-house" className="label">
-                      House / Flat No. &amp; Street *
+                      House / Flat / Floor No. *
                     </label>
                     <input
                       id="chk-house"
@@ -663,20 +725,20 @@ export default function CheckoutFlow() {
                         setHouseFlat(e.target.value);
                         if (errorMsg) setErrorMsg(null);
                       }}
-                      placeholder="e.g. Flat 302, Sai Nivas, Road No. 2"
+                      placeholder="e.g. Flat 302, 3rd Floor, Sai Nivas"
                       className="field"
                     />
                   </div>
                   <div>
                     <label htmlFor="chk-landmark" className="label">
-                      Landmark
+                      Nearby Landmark
                     </label>
                     <input
                       id="chk-landmark"
                       type="text"
                       value={landmark}
                       onChange={(e) => setLandmark(e.target.value)}
-                      placeholder="e.g. Near Metro Pillar A1542"
+                      placeholder="e.g. Opp. Metro Pillar A1542 / Above SBI ATM"
                       className="field"
                     />
                   </div>

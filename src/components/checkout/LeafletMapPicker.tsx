@@ -58,18 +58,23 @@ interface NominatimSearchHit {
   lon: string;
 }
 
+export type PinSource = "gps" | "map" | "search" | "preset";
+
 interface LeafletMapPickerProps {
   originLat: number;
   originLng: number;
   maxRadiusKm: number;
   lat: number;
   lng: number;
+  pinLocked: boolean;
+  pinSource: PinSource | "none";
   selectedPresetId: string;
   onSelectLocation: (coords: {
     lat: number;
     lng: number;
     label: string;
     presetId?: string;
+    source: PinSource;
   }) => void;
 }
 
@@ -90,6 +95,8 @@ export default function LeafletMapPicker({
   maxRadiusKm,
   lat,
   lng,
+  pinLocked,
+  pinSource,
   selectedPresetId,
   onSelectLocation,
 }: LeafletMapPickerProps) {
@@ -178,6 +185,7 @@ export default function LeafletMapPicker({
           lng: Number(pos.lng.toFixed(6)),
           label: "Pinned map location",
           presetId: "custom",
+          source: "map",
         });
       });
 
@@ -190,6 +198,7 @@ export default function LeafletMapPicker({
           lng: nextLng,
           label: "Pinned map location",
           presetId: "custom",
+          source: "map",
         });
       });
 
@@ -226,9 +235,13 @@ export default function LeafletMapPicker({
       Math.abs(current.lng - lng) > 0.00001
     ) {
       customerMarkerRef.current.setLatLng([lat, lng]);
-      mapRef.current.panTo([lat, lng], { animate: true });
+      const targetZoom =
+        pinSource === "gps" || pinSource === "search"
+          ? Math.max(mapRef.current.getZoom(), 16)
+          : mapRef.current.getZoom();
+      mapRef.current.setView([lat, lng], targetZoom, { animate: true });
     }
-  }, [lat, lng]);
+  }, [lat, lng, pinSource]);
 
   /* ------------------------------------------------------------------ */
   /* Free Nominatim Address Search                                      */
@@ -318,11 +331,18 @@ export default function LeafletMapPicker({
 
         setGpsLoading(false);
         setResults([]);
+        if (mapRef.current && customerMarkerRef.current) {
+          customerMarkerRef.current.setLatLng([nextLat, nextLng]);
+          mapRef.current.setView([nextLat, nextLng], Math.max(mapRef.current.getZoom(), 16), {
+            animate: true,
+          });
+        }
         onSelectLocation({
           lat: nextLat,
           lng: nextLng,
           label,
           presetId: "gps",
+          source: "gps",
         });
       },
       (err) => {
@@ -330,10 +350,10 @@ export default function LeafletMapPicker({
         setGpsError(
           err.code === 1
             ? "Location permission denied. Tap the map or select a Hyderabad neighbourhood below."
-            : "Could not detect GPS signal. Tap the map or select a neighbourhood below.",
+            : "Could not lock high-accuracy GPS signal. Tap the map or select a neighbourhood below.",
         );
       },
-      { enableHighAccuracy: true, timeout: 8000 },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 },
     );
   };
 
@@ -389,19 +409,19 @@ export default function LeafletMapPicker({
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={handleUseGps}
-          disabled={gpsLoading}
-          className="btn btn-outline shrink-0 px-4"
-        >
-          {gpsLoading ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <Crosshair className="h-4 w-4 text-brass" />
-          )}
-          Use Current GPS Location
-        </button>
+          <button
+            type="button"
+            onClick={handleUseGps}
+            disabled={gpsLoading}
+            className="btn btn-brass shrink-0 px-4"
+          >
+            {gpsLoading ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Crosshair className="h-4 w-4" />
+            )}
+            Use My Exact GPS Location
+          </button>
       </div>
 
       {/* Nominatim Search Results Dropdown */}
@@ -426,6 +446,7 @@ export default function LeafletMapPicker({
                     lng: nextLng,
                     label: shortLabel,
                     presetId: "search",
+                    source: "search",
                   });
                 }}
                 className="flex w-full items-start gap-2.5 px-3.5 py-2.5 text-left text-xs transition-colors hover:bg-brass-tint"
@@ -456,9 +477,11 @@ export default function LeafletMapPicker({
       </div>
 
       <p className="text-[11px] text-subtle">
-        Click anywhere on the map or drag the brass pin to refine your doorstep coordinates (
+        {pinLocked
+          ? "Drag the brass pin or click anywhere on the map to adjust your gate/building entrance ("
+          : "Tap 'Use My Exact GPS Location', search your street, or click the map to lock your drop pin ("}
         <span className="font-mono">
-          {lat.toFixed(4)}, {lng.toFixed(4)}
+          {lat.toFixed(5)}, {lng.toFixed(5)}
         </span>
         ). Dashed circle shows our {maxRadiusKm} km delivery zone.
       </p>
@@ -484,6 +507,7 @@ export default function LeafletMapPicker({
                     lng: preset.lng,
                     label: preset.name,
                     presetId: preset.id,
+                    source: "preset",
                   });
                 }}
                 aria-pressed={active}

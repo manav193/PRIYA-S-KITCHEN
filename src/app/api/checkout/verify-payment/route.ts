@@ -19,6 +19,8 @@ interface VerifyOrderSummaryInput {
   deliveryAddress?: string | null;
   deliveryLat?: number | null;
   deliveryLng?: number | null;
+  deliveryMapsUrl?: string | null;
+  deliveryLandmark?: string | null;
   appliedCouponCode?: string | null;
   items?: Array<{
     item_id?: string;
@@ -243,6 +245,8 @@ export async function POST(request: Request) {
   let deliveryAddress: string | null = null;
   let deliveryLat: number | null = null;
   let deliveryLng: number | null = null;
+  let deliveryMapsUrl: string | null = null;
+  let deliveryLandmark: string | null = null;
   let distanceKm: number | null = null;
   let deliveryFee = 0;
 
@@ -267,6 +271,12 @@ export async function POST(request: Request) {
         { status: 400 },
       );
     }
+
+    const rawMapsUrl = (summary.deliveryMapsUrl ?? "").trim();
+    deliveryMapsUrl = rawMapsUrl.startsWith("https://www.google.com/maps")
+      ? rawMapsUrl
+      : `https://www.google.com/maps?q=${deliveryLat},${deliveryLng}`;
+    deliveryLandmark = (summary.deliveryLandmark ?? "").trim().slice(0, 160) || null;
 
     distanceKm = calculateDistanceKm(settings.lat, settings.lng, deliveryLat, deliveryLng);
     const deliveryEval = evaluateDelivery(distanceKm, subtotal, settings);
@@ -295,6 +305,8 @@ export async function POST(request: Request) {
     delivery_address: deliveryAddress,
     delivery_lat: deliveryLat,
     delivery_lng: deliveryLng,
+    delivery_maps_url: deliveryMapsUrl,
+    delivery_landmark: deliveryLandmark,
     distance_km: distanceKm,
     items: canonicalItems,
     subtotal,
@@ -329,7 +341,7 @@ export async function POST(request: Request) {
       auth: { persistSession: false, autoRefreshToken: false },
     });
 
-    const { error: insertErr } = await supabase.from("orders").insert({
+    const baseInsertPayload = {
       id: fullOrder.id,
       order_number: fullOrder.order_number,
       order_type: fullOrder.order_type,
@@ -348,14 +360,38 @@ export async function POST(request: Request) {
       packaging_fee: fullOrder.packaging_fee,
       discount: fullOrder.discount,
       grand_total: fullOrder.grand_total,
-      payment_status: "paid",
-      payment_method: "razorpay",
+      payment_status: "paid" as const,
+      payment_method: "razorpay" as const,
       payment_breakdown: null,
       kot_count: 1,
       razorpay_order_id: fullOrder.razorpay_order_id,
       razorpay_payment_id: fullOrder.razorpay_payment_id,
-      order_status: "preparing",
+      order_status: "preparing" as const,
+    };
+
+    let { error: insertErr } = await supabase.from("orders").insert({
+      ...baseInsertPayload,
+      delivery_maps_url: fullOrder.delivery_maps_url,
+      delivery_landmark: fullOrder.delivery_landmark,
     });
+
+    // Schema-safe fallback if the live DB has not yet applied `phase5_location_dispatch.sql`
+    if (
+      insertErr &&
+      (insertErr.code === "42703" ||
+        insertErr.code === "PGRST204" ||
+        /delivery_maps_url|delivery_landmark/i.test(insertErr.message))
+    ) {
+      const fallbackAddress =
+        deliveryAddress && deliveryLandmark
+          ? `${deliveryAddress} (Landmark: ${deliveryLandmark})`
+          : deliveryAddress;
+      const retry = await supabase.from("orders").insert({
+        ...baseInsertPayload,
+        delivery_address: fallbackAddress,
+      });
+      insertErr = retry.error;
+    }
 
     if (insertErr) {
       // Handle idempotent retry if razorpay_order_id was already recorded

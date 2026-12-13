@@ -10,7 +10,6 @@ import {
   Building2,
   Check,
   CreditCard,
-  Crosshair,
   Loader2,
   Lock,
   MapPin,
@@ -31,102 +30,12 @@ import { mockOrders } from "@/lib/mockData";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { cn, formatINR, formatINRPrecise } from "@/lib/format";
 import VegMark from "@/components/ui/VegMark";
+import LeafletMapPicker, {
+  HYDERABAD_NEIGHBORHOOD_PRESETS,
+} from "@/components/checkout/LeafletMapPicker";
 import type { Order } from "@/types/database";
 
-interface NeighborhoodPreset {
-  id: string;
-  name: string;
-  areaHint: string;
-  lat: number;
-  lng: number;
-}
-
-const HYDERABAD_PRESETS: NeighborhoodPreset[] = [
-  {
-    id: "dilsukhnagar",
-    name: "Dilsukhnagar",
-    areaHint: "1.2 km • Near Metro & Bus Stand",
-    lat: 17.3765,
-    lng: 78.5326,
-  },
-  {
-    id: "malakpet",
-    name: "Malakpet",
-    areaHint: "2.9 km • Race Course / TV Tower",
-    lat: 17.3788,
-    lng: 78.4995,
-  },
-  {
-    id: "kothapet",
-    name: "Kothapet",
-    areaHint: "3.4 km • Fruit Market / Chaitanyapuri",
-    lat: 17.3712,
-    lng: 78.5566,
-  },
-  {
-    id: "lb-nagar",
-    name: "LB Nagar",
-    areaHint: "5.2 km • Ring Road Circle",
-    lat: 17.3457,
-    lng: 78.5675,
-  },
-  {
-    id: "nagole",
-    name: "Nagole",
-    areaHint: "6.8 km • Uppal / Inner Ring Road",
-    lat: 17.378,
-    lng: 78.5878,
-  },
-  {
-    id: "jubilee-hills",
-    name: "Jubilee Hills",
-    areaHint: "14.5 km • Out-of-range test",
-    lat: 17.4328,
-    lng: 78.4055,
-  },
-];
-
-interface GoogleMapApi {
-  maps: {
-    Map: new (
-      el: HTMLElement,
-      opts: {
-        center: { lat: number; lng: number };
-        zoom: number;
-        disableDefaultUI?: boolean;
-        zoomControl?: boolean;
-      },
-    ) => {
-      setCenter: (pos: { lat: number; lng: number }) => void;
-      addListener: (event: string, cb: (e: { latLng?: { lat: () => number; lng: () => number } }) => void) => void;
-    };
-    Marker: new (opts: {
-      position: { lat: number; lng: number };
-      map: unknown;
-      draggable?: boolean;
-      title?: string;
-    }) => {
-      setPosition: (pos: { lat: number; lng: number }) => void;
-      addListener: (event: string, cb: () => void) => void;
-      getPosition: () => { lat: () => number; lng: () => number } | null;
-    };
-    places?: {
-      Autocomplete: new (
-        input: HTMLInputElement,
-        opts?: { componentRestrictions?: { country: string }; fields?: string[] },
-      ) => {
-        addListener: (event: string, cb: () => void) => void;
-        getPlace: () => {
-          formatted_address?: string;
-          geometry?: { location?: { lat: () => number; lng: () => number } };
-        };
-      };
-    };
-  };
-}
-
 interface RazorpayWindow extends Window {
-  google?: GoogleMapApi;
   Razorpay?: new (options: {
     key: string;
     amount: number;
@@ -210,31 +119,22 @@ export default function CheckoutFlow() {
     isHydrated,
   } = useCart();
 
-  const googleMapsApiKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY?.trim() ?? "";
-
   // Form state
   const [orderType, setOrderType] = useState<"online_delivery" | "takeaway">("online_delivery");
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
   const [houseFlat, setHouseFlat] = useState("");
   const [landmark, setLandmark] = useState("");
+
+  // Map pin state (defaults to Dilsukhnagar)
   const [selectedPresetId, setSelectedPresetId] = useState<string>("dilsukhnagar");
   const [pinCoords, setPinCoords] = useState<{ lat: number; lng: number }>({
-    lat: HYDERABAD_PRESETS[0].lat,
-    lng: HYDERABAD_PRESETS[0].lng,
+    lat: HYDERABAD_NEIGHBORHOOD_PRESETS[0].lat,
+    lng: HYDERABAD_NEIGHBORHOOD_PRESETS[0].lng,
   });
-  const [pinnedLabel, setPinnedLabel] = useState<string>(HYDERABAD_PRESETS[0].name);
-  const [gpsLoading, setGpsLoading] = useState(false);
-  const [gpsError, setGpsError] = useState<string | null>(null);
-
-  // Google Maps refs (used only when NEXT_PUBLIC_GOOGLE_MAPS_API_KEY is configured)
-  const mapContainerRef = useRef<HTMLDivElement | null>(null);
-  const autocompleteInputRef = useRef<HTMLInputElement | null>(null);
-  const mapMarkerRef = useRef<{
-    map: { setCenter: (pos: { lat: number; lng: number }) => void };
-    marker: { setPosition: (pos: { lat: number; lng: number }) => void };
-  } | null>(null);
-  const [mapsReady, setMapsReady] = useState(false);
+  const [pinnedLabel, setPinnedLabel] = useState<string>(
+    HYDERABAD_NEIGHBORHOOD_PRESETS[0].name,
+  );
 
   // Promo input
   const [promoInput, setPromoInput] = useState("");
@@ -246,121 +146,13 @@ export default function CheckoutFlow() {
   const [demoModal, setDemoModal] = useState<CreateOrderResponse | null>(null);
   const [demoMethod, setDemoMethod] = useState<"upi" | "card" | "netbanking">("upi");
   const [verifying, setVerifying] = useState(false);
+  const errorBannerRef = useRef<HTMLDivElement | null>(null);
 
-  /* ------------------------------------------------------------------ */
-  /* Google Maps Places Autocomplete + Draggable Pin                    */
-  /* ------------------------------------------------------------------ */
   useEffect(() => {
-    if (!googleMapsApiKey || orderType !== "online_delivery") return;
-    let active = true;
-
-    loadExternalScript(
-      `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(googleMapsApiKey)}&libraries=places`,
-    ).then((loaded) => {
-      if (!active || !loaded) return;
-      const w = window as RazorpayWindow;
-      const g = w.google?.maps;
-      if (!g || !mapContainerRef.current) return;
-
-      const map = new g.Map(mapContainerRef.current, {
-        center: pinCoords,
-        zoom: 14,
-        disableDefaultUI: true,
-        zoomControl: true,
-      });
-
-      const marker = new g.Marker({
-        position: pinCoords,
-        map,
-        draggable: true,
-        title: "Drag to your delivery gate",
-      });
-
-      marker.addListener("dragend", () => {
-        const pos = marker.getPosition();
-        if (pos) {
-          setPinCoords({ lat: pos.lat(), lng: pos.lng() });
-          setPinnedLabel("Pinned map location");
-        }
-      });
-
-      map.addListener("click", (ev) => {
-        if (ev.latLng) {
-          const next = { lat: ev.latLng.lat(), lng: ev.latLng.lng() };
-          marker.setPosition(next);
-          setPinCoords(next);
-          setPinnedLabel("Pinned map location");
-        }
-      });
-
-      if (autocompleteInputRef.current && g.places?.Autocomplete) {
-        const ac = new g.places.Autocomplete(autocompleteInputRef.current, {
-          componentRestrictions: { country: "in" },
-          fields: ["formatted_address", "geometry"],
-        });
-        ac.addListener("place_changed", () => {
-          const place = ac.getPlace();
-          const loc = place.geometry?.location;
-          if (loc) {
-            const next = { lat: loc.lat(), lng: loc.lng() };
-            marker.setPosition(next);
-            map.setCenter(next);
-            setPinCoords(next);
-            if (place.formatted_address) {
-              setPinnedLabel(place.formatted_address);
-            }
-          }
-        });
-      }
-
-      mapMarkerRef.current = { map, marker };
-      setMapsReady(true);
-    });
-
-    return () => {
-      active = false;
-    };
-    // Intentionally initialize once per delivery view when key is available
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [googleMapsApiKey, orderType]);
-
-  const updateMapPin = (lat: number, lng: number, label: string) => {
-    setPinCoords({ lat, lng });
-    setPinnedLabel(label);
-    if (mapMarkerRef.current) {
-      mapMarkerRef.current.marker.setPosition({ lat, lng });
-      mapMarkerRef.current.map.setCenter({ lat, lng });
+    if (errorMsg && errorBannerRef.current) {
+      errorBannerRef.current.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
-  };
-
-  const handleUseGps = () => {
-    setGpsError(null);
-    if (typeof navigator === "undefined" || !navigator.geolocation) {
-      setGpsError("GPS geolocation is not supported in this browser.");
-      return;
-    }
-    setGpsLoading(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setGpsLoading(false);
-        setSelectedPresetId("gps");
-        updateMapPin(
-          Number(pos.coords.latitude.toFixed(6)),
-          Number(pos.coords.longitude.toFixed(6)),
-          "Current GPS Location",
-        );
-      },
-      (err) => {
-        setGpsLoading(false);
-        setGpsError(
-          err.code === 1
-            ? "Location permission denied. Pick a Hyderabad neighbourhood below."
-            : "Could not detect GPS signal. Choose a neighbourhood below.",
-        );
-      },
-      { enableHighAccuracy: true, timeout: 8000 },
-    );
-  };
+  }, [errorMsg]);
 
   /* ------------------------------------------------------------------ */
   /* Distance, Delivery Fee, Coupons & GST Summary                      */
@@ -435,14 +227,18 @@ export default function CheckoutFlow() {
         demoMode?: boolean;
         order?: Order;
         error?: string;
+        details?: string;
       };
 
       if (!res.ok || !data.verified || !data.order) {
-        setErrorMsg(data.error || "Payment verification failed. Please contact support.");
+        setErrorMsg(
+          data.error ||
+            data.details ||
+            "Payment verification failed. Please review your details and try again.",
+        );
         return;
       }
 
-      // Persist into demoStore.ts when running without Supabase keys
       if (!isSupabaseConfigured) {
         const existingOrders = readDemoStore().orders ?? mockOrders;
         writeDemoStore({ orders: [data.order, ...existingOrders] });
@@ -471,7 +267,7 @@ export default function CheckoutFlow() {
     }
 
     if (customerName.trim().length < 2) {
-      setErrorMsg("Please enter your full name.");
+      setErrorMsg("Please enter your full name (at least 2 characters).");
       return;
     }
 
@@ -484,7 +280,7 @@ export default function CheckoutFlow() {
     let combinedAddress: string | null = null;
     if (orderType === "online_delivery") {
       if (houseFlat.trim().length < 5) {
-        setErrorMsg("Please enter your House / Flat No. and Street.");
+        setErrorMsg("Please enter your House / Flat No. and Street (at least 5 characters).");
         return;
       }
       if (!deliveryEval.deliverable) {
@@ -522,9 +318,12 @@ export default function CheckoutFlow() {
         }),
       });
 
-      const data = (await res.json()) as CreateOrderResponse & { error?: string };
+      const data = (await res.json()) as CreateOrderResponse & {
+        error?: string;
+        details?: string;
+      };
       if (!res.ok) {
-        setErrorMsg(data.error || "Unable to create prepaid order.");
+        setErrorMsg(data.error || data.details || "Unable to create prepaid order.");
         return;
       }
 
@@ -537,7 +336,7 @@ export default function CheckoutFlow() {
       const loaded = await loadExternalScript("https://checkout.razorpay.com/v1/checkout.js");
       const w = window as RazorpayWindow;
       if (!loaded || !w.Razorpay || !data.keyId) {
-        setErrorMsg("Could not load Razorpay checkout. Please check your connection.");
+        setErrorMsg("Could not load Razorpay checkout. Please check your internet connection.");
         return;
       }
 
@@ -556,6 +355,9 @@ export default function CheckoutFlow() {
           contact: customerPhone.trim(),
         },
         theme: { color: "#B45309" },
+        modal: {
+          ondismiss: () => setSubmitting(false),
+        },
         handler: async (rpResponse) => {
           await finalizeVerifiedPayment(
             {
@@ -610,12 +412,15 @@ export default function CheckoutFlow() {
 
   return (
     <>
-      <form onSubmit={handleCheckoutSubmit} className="grid gap-10 lg:grid-cols-12 lg:items-start" noValidate>
+      <form
+        onSubmit={handleCheckoutSubmit}
+        className="grid gap-10 lg:grid-cols-12 lg:items-start"
+        noValidate
+      >
         {/* ============================================================== */}
-        {/* LEFT COLUMN: Order Mode, Contact & Delivery Location           */}
+        {/* LEFT COLUMN: Order Mode, Contact & Free Interactive Leaflet Map */}
         {/* ============================================================== */}
         <div className="space-y-8 lg:col-span-7">
-          {/* Store Status Closed Alert */}
           {statusLoaded && !isAccepting && (
             <div
               className="flex items-start gap-3 border border-red-900/30 bg-red-950/[0.04] p-4 text-sm text-red-950"
@@ -728,7 +533,10 @@ export default function CheckoutFlow() {
                   required
                   autoComplete="name"
                   value={customerName}
-                  onChange={(e) => setCustomerName(e.target.value)}
+                  onChange={(e) => {
+                    setCustomerName(e.target.value);
+                    if (errorMsg) setErrorMsg(null);
+                  }}
                   placeholder="e.g. Karthik Goud"
                   className="field"
                 />
@@ -744,7 +552,10 @@ export default function CheckoutFlow() {
                   required
                   autoComplete="tel"
                   value={customerPhone}
-                  onChange={(e) => setCustomerPhone(e.target.value)}
+                  onChange={(e) => {
+                    setCustomerPhone(e.target.value);
+                    if (errorMsg) setErrorMsg(null);
+                  }}
                   placeholder="+91 98480 00000"
                   className="field"
                 />
@@ -752,7 +563,7 @@ export default function CheckoutFlow() {
             </div>
           </section>
 
-          {/* 3. Delivery Location Picker & Address (Only for Online Delivery) */}
+          {/* 3. Interactive Leaflet / OpenStreetMap Delivery Location Picker */}
           {orderType === "online_delivery" && (
             <section className="border border-line bg-card p-6 sm:p-8">
               <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
@@ -784,104 +595,27 @@ export default function CheckoutFlow() {
                     )
                   ) : (
                     <span className="border border-red-900/35 bg-red-950/[0.06] px-3 py-1.5 text-xs font-semibold text-red-900">
-                      Unavailable
+                      Out of Range
                     </span>
                   )}
                 </div>
               </div>
 
-              {/* Google Maps Mode OR Demo Neighborhood Presets + GPS */}
               <div className="mt-5 space-y-4">
-                {googleMapsApiKey ? (
-                  <div className="space-y-3">
-                    <div className="flex flex-col gap-2.5 sm:flex-row">
-                      <input
-                        ref={autocompleteInputRef}
-                        type="text"
-                        placeholder="Search your apartment, road or landmark in Hyderabad..."
-                        className="field flex-1"
-                      />
-                      <button
-                        type="button"
-                        onClick={handleUseGps}
-                        disabled={gpsLoading}
-                        className="btn btn-outline shrink-0 px-4"
-                      >
-                        {gpsLoading ? (
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                        ) : (
-                          <Crosshair className="h-4 w-4 text-brass" />
-                        )}
-                        Use Current GPS
-                      </button>
-                    </div>
-                    <div
-                      ref={mapContainerRef}
-                      className="h-64 w-full border border-line bg-sand"
-                      aria-label="Interactive delivery pin map"
-                    />
-                    {!mapsReady && (
-                      <p className="text-xs text-subtle">Loading interactive delivery map...</p>
-                    )}
-                  </div>
-                ) : (
-                  <div className="space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="text-xs font-medium text-muted">
-                        Select your Hyderabad neighbourhood or detect GPS (maps key not configured):
-                      </p>
-                      <button
-                        type="button"
-                        onClick={handleUseGps}
-                        disabled={gpsLoading}
-                        className="inline-flex h-9 items-center gap-1.5 border border-ink bg-cream px-3 text-[11px] font-semibold uppercase tracking-[0.14em] text-ink hover:bg-ink hover:text-cream"
-                      >
-                        {gpsLoading ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <Crosshair className="h-3.5 w-3.5 text-brass" />
-                        )}
-                        Use Current GPS
-                      </button>
-                    </div>
-
-                    <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-                      {HYDERABAD_PRESETS.map((preset) => {
-                        const selected = selectedPresetId === preset.id;
-                        const isOut = preset.id === "jubilee-hills";
-                        return (
-                          <button
-                            key={preset.id}
-                            type="button"
-                            onClick={() => {
-                              setSelectedPresetId(preset.id);
-                              setGpsError(null);
-                              updateMapPin(preset.lat, preset.lng, preset.name);
-                            }}
-                            aria-pressed={selected}
-                            className={cn(
-                              "flex flex-col items-start border p-3 text-left transition-colors",
-                              selected
-                                ? isOut
-                                  ? "border-red-800 bg-red-950/[0.04]"
-                                  : "border-brass bg-brass-tint"
-                                : "border-line-strong bg-cream/40 hover:border-ink",
-                            )}
-                          >
-                            <span className="font-serif text-base font-semibold text-ink">
-                              {preset.name}
-                            </span>
-                            <span className="mt-0.5 text-[11px] text-muted">{preset.areaHint}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {gpsError && (
-                  <p className="text-xs font-medium text-amber-900">{gpsError}</p>
-                )}
+                <LeafletMapPicker
+                  originLat={settings.lat}
+                  originLng={settings.lng}
+                  maxRadiusKm={settings.max_delivery_radius_km}
+                  lat={pinCoords.lat}
+                  lng={pinCoords.lng}
+                  selectedPresetId={selectedPresetId}
+                  onSelectLocation={({ lat, lng, label, presetId }) => {
+                    setPinCoords({ lat, lng });
+                    setPinnedLabel(label);
+                    if (presetId) setSelectedPresetId(presetId);
+                    if (errorMsg) setErrorMsg(null);
+                  }}
+                />
 
                 {/* Out-of-radius / min-order block with 1-tap Switch to Self-Takeaway */}
                 {!deliveryEval.deliverable ? (
@@ -909,12 +643,13 @@ export default function CheckoutFlow() {
                   </div>
                 ) : (
                   <p className="border-l-2 border-brass/50 pl-3 text-xs text-muted">
+                    <span className="font-medium text-ink">{pinnedLabel}:</span>{" "}
                     {deliveryEval.reason}
                   </p>
                 )}
 
                 {/* House/Flat & Landmark Inputs */}
-                <div className="grid gap-4 pt-2 sm:grid-cols-2">
+                <div className="grid gap-4 pt-1 sm:grid-cols-2">
                   <div>
                     <label htmlFor="chk-house" className="label">
                       House / Flat No. &amp; Street *
@@ -924,7 +659,10 @@ export default function CheckoutFlow() {
                       type="text"
                       required
                       value={houseFlat}
-                      onChange={(e) => setHouseFlat(e.target.value)}
+                      onChange={(e) => {
+                        setHouseFlat(e.target.value);
+                        if (errorMsg) setErrorMsg(null);
+                      }}
                       placeholder="e.g. Flat 302, Sai Nivas, Road No. 2"
                       className="field"
                     />
@@ -1138,12 +876,20 @@ export default function CheckoutFlow() {
               </p>
             </div>
 
+            {/* Prominent Error Banner above Pay Button */}
             {errorMsg && (
               <div
-                className="mt-4 border border-red-900/35 bg-red-950/[0.05] px-3.5 py-2.5 text-xs font-medium text-red-900"
+                ref={errorBannerRef}
+                className="mt-4 flex items-start gap-2.5 border border-red-800/50 bg-red-950/[0.06] p-3.5 text-xs text-red-950"
                 role="alert"
               >
-                {errorMsg}
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-800" />
+                <div>
+                  <p className="font-semibold uppercase tracking-[0.12em] text-red-900">
+                    Unable to Proceed
+                  </p>
+                  <p className="mt-0.5 leading-relaxed">{errorMsg}</p>
+                </div>
               </div>
             )}
 
@@ -1151,6 +897,7 @@ export default function CheckoutFlow() {
               type="submit"
               disabled={
                 submitting ||
+                verifying ||
                 !statusLoaded ||
                 !isAccepting ||
                 (orderType === "online_delivery" && !deliveryEval.deliverable)
@@ -1162,10 +909,15 @@ export default function CheckoutFlow() {
                   <Loader2 className="h-4 w-4 animate-spin" />
                   Creating Prepaid Order...
                 </>
+              ) : verifying ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Verifying Payment...
+                </>
               ) : (
                 <>
                   <Lock className="h-3.5 w-3.5" />
-                  Pay {formatINRPrecise(grandTotal)} via Razorpay
+                  Pay {formatINRPrecise(grandTotal)} with Razorpay
                 </>
               )}
             </button>
@@ -1184,7 +936,6 @@ export default function CheckoutFlow() {
           aria-labelledby="demo-rzp-title"
         >
           <div className="w-full max-w-md border border-line bg-card">
-            {/* Header */}
             <div className="flex items-center justify-between bg-ink px-6 py-5 text-cream">
               <div>
                 <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-[#E3B988]">
@@ -1265,10 +1016,20 @@ export default function CheckoutFlow() {
                 })}
               </fieldset>
 
+              {errorMsg && (
+                <div
+                  className="flex items-start gap-2 border border-red-800/50 bg-red-950/[0.06] p-3 text-xs text-red-950"
+                  role="alert"
+                >
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-800" />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
+
               <p className="text-[11px] leading-relaxed text-subtle">
-                Running in Demo Preview Mode (no live Razorpay charge). Authorizing will call{" "}
-                <code className="font-mono">/api/checkout/verify-payment</code> and place your
-                order into live tracking.
+                Running in Demo Preview Mode (no live Razorpay charge). Authorizing will verify your
+                order via <code className="font-mono">/api/checkout/verify-payment</code> and open
+                live order tracking.
               </p>
 
               <div className="flex gap-3">

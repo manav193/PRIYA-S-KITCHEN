@@ -4,7 +4,12 @@ import { getActiveCoupons, getMenuItems, getSettings } from "@/lib/data";
 import { evaluateCoupon } from "@/lib/coupons";
 import { calculateDistanceKm, evaluateDelivery } from "@/lib/deliveryMath";
 import { generateClientOrderNumber } from "@/lib/posMath";
-import { isSupabaseConfigured, SUPABASE_ANON_KEY, SUPABASE_URL } from "@/lib/supabase/config";
+import {
+  isPlaceholderEnv,
+  isSupabaseConfigured,
+  SUPABASE_ANON_KEY,
+  SUPABASE_URL,
+} from "@/lib/supabase/config";
 import type { Database, Order, OrderItem } from "@/types/database";
 
 interface VerifyOrderSummaryInput {
@@ -101,8 +106,10 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Missing razorpayOrderId." }, { status: 400 });
   }
 
-  const keyId = process.env.RAZORPAY_KEY_ID?.trim();
-  const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
+  const rawKeyId = process.env.RAZORPAY_KEY_ID?.trim();
+  const rawKeySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
+  const keyId = !isPlaceholderEnv(rawKeyId) ? rawKeyId : undefined;
+  const keySecret = !isPlaceholderEnv(rawKeySecret) ? rawKeySecret : undefined;
   const isLiveRazorpay = Boolean(keyId && keySecret);
 
   let razorpayPaymentId = rawPaymentId;
@@ -313,8 +320,11 @@ export async function POST(request: Request) {
   // 3. Persist into Supabase `orders` if configured
   let persistedToSupabase = false;
   if (isSupabaseConfigured) {
+    const rawServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
     const supabaseKey =
-      process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || SUPABASE_ANON_KEY;
+      rawServiceKey && !isPlaceholderEnv(rawServiceKey)
+        ? rawServiceKey
+        : SUPABASE_ANON_KEY;
     const supabase = createSupabaseClient<Database>(SUPABASE_URL, supabaseKey, {
       auth: { persistSession: false, autoRefreshToken: false },
     });

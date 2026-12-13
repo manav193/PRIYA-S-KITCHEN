@@ -3,6 +3,7 @@ import { getActiveCoupons, getMenuItems, getSettings } from "@/lib/data";
 import { getStoreStatus } from "@/lib/storeStatus";
 import { evaluateCoupon } from "@/lib/coupons";
 import { calculateDistanceKm, evaluateDelivery } from "@/lib/deliveryMath";
+import { isPlaceholderEnv } from "@/lib/supabase/config";
 import type { OrderItem } from "@/types/database";
 
 interface CreateOrderItemInput {
@@ -235,8 +236,10 @@ export async function POST(request: Request) {
   };
 
   // 6. Create Razorpay Order via Edge-safe fetch() or return Demo Mode payload
-  const keyId = process.env.RAZORPAY_KEY_ID?.trim();
-  const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
+  const rawKeyId = process.env.RAZORPAY_KEY_ID?.trim();
+  const rawKeySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
+  const keyId = !isPlaceholderEnv(rawKeyId) ? rawKeyId : undefined;
+  const keySecret = !isPlaceholderEnv(rawKeySecret) ? rawKeySecret : undefined;
 
   if (keyId && keySecret) {
     const authHeader = `Basic ${btoa(`${keyId}:${keySecret}`)}`;

@@ -137,6 +137,8 @@ create table if not exists public.orders (
   delivery_address     text,
   delivery_lat         float,
   delivery_lng         float,
+  delivery_maps_url    text,
+  delivery_landmark    text,
   distance_km          float,
   items                jsonb not null default '[]'::jsonb check (jsonb_typeof(items) = 'array'),
   subtotal             numeric(10,2) not null default 0 check (subtotal >= 0),

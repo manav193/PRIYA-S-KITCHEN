@@ -156,6 +156,10 @@ export function normalizeOrderRow(raw: Record<string, unknown>): Order {
       typeof raw.delivery_address === "string" ? raw.delivery_address : null,
     delivery_lat: typeof raw.delivery_lat === "number" ? raw.delivery_lat : null,
     delivery_lng: typeof raw.delivery_lng === "number" ? raw.delivery_lng : null,
+    delivery_maps_url:
+      typeof raw.delivery_maps_url === "string" ? raw.delivery_maps_url : null,
+    delivery_landmark:
+      typeof raw.delivery_landmark === "string" ? raw.delivery_landmark : null,
     distance_km: typeof raw.distance_km === "number" ? raw.distance_km : null,
     items: normalizeOrderItems(raw.items),
     subtotal: toNumber(raw.subtotal),

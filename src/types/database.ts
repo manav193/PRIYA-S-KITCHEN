@@ -174,6 +174,8 @@ export interface Order {
   delivery_address: string | null;
   delivery_lat: number | null;
   delivery_lng: number | null;
+  delivery_maps_url?: string | null;
+  delivery_landmark?: string | null;
   distance_km: number | null;
   items: OrderItem[];
   subtotal: number;
@@ -290,6 +292,8 @@ export type OrderInsert = Optional<
   | "delivery_address"
   | "delivery_lat"
   | "delivery_lng"
+  | "delivery_maps_url"
+  | "delivery_landmark"
   | "distance_km"
   | "payment_breakdown"
   | "kot_count"

@@ -114,6 +114,40 @@ export function generateClientOrderNumber(seqHint = 1001, now: Date = new Date()
   return `PK${yy}${mm}${dd}-${String(seqHint).padStart(4, "0")}`;
 }
 
+/**
+ * Generates a collision-safe `PKYYMMDD-XXXX` order number for client-initiated
+ * POS orders without relying on `orders.length` (which saturates at `.limit(200)`).
+ */
+export function generateUniquePosOrderNumber(
+  existingOrderNumbers: Iterable<string>,
+  now: Date = new Date(),
+): string {
+  const existing = new Set(Array.from(existingOrderNumbers, (n) => n.toUpperCase()));
+  const prefix = generateClientOrderNumber(0, now).slice(0, 9); // "PKYYMMDD-"
+
+  let maxTodaySeq = 1000;
+  for (const num of existing) {
+    if (num.startsWith(prefix)) {
+      const parsed = Number.parseInt(num.slice(prefix.length), 10);
+      if (Number.isFinite(parsed) && parsed > maxTodaySeq) {
+        maxTodaySeq = parsed;
+      }
+    }
+  }
+
+  for (let attempt = 0; attempt < 25; attempt++) {
+    const candidateSeq =
+      attempt === 0 ? maxTodaySeq + 1 : 1000 + Math.floor(Math.random() * 9000);
+    const candidate = generateClientOrderNumber(candidateSeq, now);
+    if (!existing.has(candidate.toUpperCase())) {
+      return candidate;
+    }
+  }
+
+  const suffix = String(Date.now() % 10000).padStart(4, "0");
+  return `${prefix}${suffix}`;
+}
+
 /** Formats an ISO timestamp for 80mm receipts & KOT headers in IST. */
 export function formatISTReceiptDateTime(iso: string): string {
   return new Intl.DateTimeFormat("en-IN", {

@@ -42,7 +42,8 @@ import {
   normalizeSettingsRow,
   normalizeTableRow,
 } from "@/lib/normalizers";
-import { calculatePosTotals, generateClientOrderNumber } from "@/lib/posMath";
+import { calculatePosTotals, generateUniquePosOrderNumber } from "@/lib/posMath";
+import { safeRandomUUID } from "@/lib/uuid";
 import {
   deleteCouponAction,
   deleteGalleryImageAction,
@@ -160,7 +161,7 @@ interface AdminContextValue extends AdminInitialData {
   ) => Promise<void>;
   adjustFiredPosLine: (orderId: string, lineId: string, delta: number) => Promise<Order | null>;
   shiftPosTable: (fromTableId: string, toTableId: string) => Promise<boolean>;
-  markPosTableBilled: (orderId: string) => Promise<Order | null>;
+  markPosTableBilled: (orderId: string, orderOverride?: Order) => Promise<Order | null>;
   settlePosOrder: (input: {
     orderId: string;
     paymentMethod: PaymentMethod;
@@ -176,21 +177,38 @@ interface AdminContextValue extends AdminInitialData {
   resetDemoData: () => void;
 }
 
-function triggerWebAudioChime(ctxRef: React.MutableRefObject<AudioContext | null>) {
-  if (typeof window === "undefined") return;
+const CHIME_MUTED_STORAGE_KEY = "pk_chime_muted_v1";
+
+function ensureAudioContext(
+  ctxRef: React.MutableRefObject<AudioContext | null>,
+): AudioContext | null {
+  if (typeof window === "undefined") return null;
   const AudioCtx =
     window.AudioContext ||
     (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  if (!AudioCtx) return;
+  if (!AudioCtx) return null;
 
   try {
-    if (!ctxRef.current) {
+    if (!ctxRef.current || ctxRef.current.state === "closed") {
       ctxRef.current = new AudioCtx();
     }
-    const ctx = ctxRef.current;
+    return ctxRef.current;
+  } catch {
+    return null;
+  }
+}
+
+async function triggerWebAudioChime(
+  ctxRef: React.MutableRefObject<AudioContext | null>,
+): Promise<boolean> {
+  const ctx = ensureAudioContext(ctxRef);
+  if (!ctx) return false;
+
+  try {
     if (ctx.state === "suspended") {
-      void ctx.resume();
+      await ctx.resume();
     }
+    if (ctx.state !== "running") return false;
 
     const now = ctx.currentTime;
     const notes = [659.25, 987.77]; // E5 -> B5
@@ -207,8 +225,10 @@ function triggerWebAudioChime(ctxRef: React.MutableRefObject<AudioContext | null
       osc.start(now + idx * 0.14);
       osc.stop(now + idx * 0.14 + 0.58);
     });
+    return true;
   } catch {
     // Ignore browser autoplay restrictions before first user interaction
+    return false;
   }
 }
 
@@ -244,12 +264,45 @@ export function AdminProvider({
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [realtimeConnected, setRealtimeConnected] = useState(false);
-  const [chimeMuted, setChimeMuted] = useState(false);
+  const [chimeMuted, setChimeMutedState] = useState(false);
   const [toast, setToast] = useState<ToastNotice | null>(null);
 
   const audioCtxRef = useRef<AudioContext | null>(null);
   const chimeMutedRef = useRef(chimeMuted);
   chimeMutedRef.current = chimeMuted;
+
+  // Hydrate mute preference & unlock Web Audio on first staff interaction
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(CHIME_MUTED_STORAGE_KEY);
+      if (saved === "1") setChimeMutedState(true);
+    } catch {
+      // Ignore storage restrictions on locked-down POS WebViews
+    }
+
+    const unlockAudio = () => {
+      const ctx = ensureAudioContext(audioCtxRef);
+      if (ctx && ctx.state === "suspended") {
+        void ctx.resume().catch(() => undefined);
+      }
+    };
+
+    window.addEventListener("pointerdown", unlockAudio, { once: true, passive: true });
+    window.addEventListener("keydown", unlockAudio, { once: true, passive: true });
+    return () => {
+      window.removeEventListener("pointerdown", unlockAudio);
+      window.removeEventListener("keydown", unlockAudio);
+    };
+  }, []);
+
+  const setChimeMuted = useCallback((muted: boolean) => {
+    setChimeMutedState(muted);
+    try {
+      window.localStorage.setItem(CHIME_MUTED_STORAGE_KEY, muted ? "1" : "0");
+    } catch {
+      // Ignore storage restrictions
+    }
+  }, []);
 
   const seenPaidOrderIdsRef = useRef<Set<string>>(
     new Set(initial.orders.filter(isNewPaidOnlineOrder).map((o) => o.id)),
@@ -261,7 +314,7 @@ export function AdminProvider({
   }, []);
 
   const playOrderChime = useCallback(() => {
-    triggerWebAudioChime(audioCtxRef);
+    void triggerWebAudioChime(audioCtxRef);
   }, []);
 
   const announceNewPaidOrders = useCallback(
@@ -276,7 +329,7 @@ export function AdminProvider({
       }
 
       if (!chimeMutedRef.current) {
-        triggerWebAudioChime(audioCtxRef);
+        void triggerWebAudioChime(audioCtxRef);
       }
 
       const latest = newlyArrived[0];
@@ -462,6 +515,13 @@ export function AdminProvider({
           scheduleRefresh();
         },
       )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "restaurant_tables" },
+        () => {
+          scheduleRefresh();
+        },
+      )
       .subscribe((status) => {
         setRealtimeConnected(status === "SUBSCRIBED");
       });
@@ -569,7 +629,7 @@ export function AdminProvider({
 
       const full: Coupon = {
         ...input,
-        id: input.id ?? crypto.randomUUID(),
+        id: input.id ?? safeRandomUUID(),
         code,
         created_at: input.created_at ?? new Date().toISOString(),
       };
@@ -652,7 +712,7 @@ export function AdminProvider({
       }
       const full: MenuItem = {
         ...input,
-        id: input.id ?? crypto.randomUUID(),
+        id: input.id ?? safeRandomUUID(),
         name: input.name.trim(),
         description: input.description.trim(),
         variants: cleanVariants,
@@ -777,7 +837,7 @@ export function AdminProvider({
       caption: string;
     }): Promise<boolean> => {
       const item: GalleryImage = {
-        id: crypto.randomUUID(),
+        id: safeRandomUUID(),
         image_url: input.image_url.trim(),
         category: input.category,
         caption: input.caption.trim(),
@@ -890,7 +950,7 @@ export function AdminProvider({
 
       const existing = input.id ? tables.find((t) => t.id === input.id) : null;
       const full: RestaurantTable = {
-        id: existing?.id ?? crypto.randomUUID(),
+        id: existing?.id ?? safeRandomUUID(),
         table_name: cleanName,
         capacity: Math.max(1, Math.min(30, Math.floor(Number(input.capacity) || 2))),
         zone: input.zone,
@@ -978,7 +1038,7 @@ export function AdminProvider({
       const nextKotBatch = prevMaxBatch + 1;
 
       const firedItems: OrderItem[] = input.draftLines.map((d) => ({
-        line_id: d.line_id || crypto.randomUUID(),
+        line_id: d.line_id || safeRandomUUID(),
         item_id: d.item_id,
         name: d.name,
         variant_label: d.variant_label,
@@ -1003,7 +1063,9 @@ export function AdminProvider({
         packagingFee: pkgFee,
       });
 
-      const seqHint = 1001 + orders.length;
+      const orderNumber = existingOrder
+        ? existingOrder.order_number
+        : generateUniquePosOrderNumber(orders.map((o) => o.order_number));
       const updatedOrder: Order = existingOrder
         ? {
             ...existingOrder,
@@ -1021,8 +1083,8 @@ export function AdminProvider({
             updated_at: nowIso,
           }
         : {
-            id: crypto.randomUUID(),
-            order_number: generateClientOrderNumber(seqHint),
+            id: safeRandomUUID(),
+            order_number: orderNumber,
             order_type: input.orderType,
             table_id: input.tableId,
             customer_name:
@@ -1220,7 +1282,13 @@ export function AdminProvider({
         if (isDemoMode) {
           writeDemoStore({ orders: nextOrders, tables: nextTables });
         } else {
-          await upsertPosOrderAndTableAction({ order: cancelled, table: resetTable });
+          const res = await upsertPosOrderAndTableAction({ order: cancelled, table: resetTable });
+          if (!res.ok) {
+            setOrders(orders);
+            if (resetTable) setTables(tables);
+            notify(res.error, "error");
+            return target;
+          }
         }
         notify("All items voided — table released.");
         return null;
@@ -1249,7 +1317,12 @@ export function AdminProvider({
       if (isDemoMode) {
         writeDemoStore({ orders: nextOrders });
       } else {
-        await upsertPosOrderAndTableAction({ order: updated, table: null });
+        const res = await upsertPosOrderAndTableAction({ order: updated, table: null });
+        if (!res.ok) {
+          setOrders(orders);
+          notify(res.error, "error");
+          return target;
+        }
       }
       return updated;
     },
@@ -1323,8 +1396,8 @@ export function AdminProvider({
   );
 
   const markPosTableBilled = useCallback(
-    async (orderId: string): Promise<Order | null> => {
-      const targetOrder = orders.find((o) => o.id === orderId);
+    async (orderId: string, orderOverride?: Order): Promise<Order | null> => {
+      const targetOrder = orderOverride ?? orders.find((o) => o.id === orderId);
       if (!targetOrder) return null;
 
       const linkedTable = targetOrder.table_id
@@ -1335,18 +1408,28 @@ export function AdminProvider({
         const billedTable: RestaurantTable = {
           ...linkedTable,
           status: "billed",
+          current_order_id: linkedTable.current_order_id ?? targetOrder.id,
+          occupied_since: linkedTable.occupied_since ?? targetOrder.created_at,
         };
         const nextTables = tables.map((t) => (t.id === billedTable.id ? billedTable : t));
         setTables(nextTables);
         if (isDemoMode) {
           writeDemoStore({ tables: nextTables });
         } else {
-          await upsertPosOrderAndTableAction({ order: targetOrder, table: billedTable });
+          const res = await upsertPosOrderAndTableAction({
+            order: targetOrder,
+            table: billedTable,
+          });
+          if (!res.ok) {
+            setTables(tables);
+            notify(res.error, "error");
+            return null;
+          }
         }
       }
       return targetOrder;
     },
-    [orders, tables, isDemoMode],
+    [orders, tables, isDemoMode, notify],
   );
 
   const settlePosOrder = useCallback(
@@ -1554,6 +1637,7 @@ export function AdminProvider({
       lastSyncedAt,
       realtimeConnected,
       chimeMuted,
+      setChimeMuted,
       playOrderChime,
       refreshAdminData,
       toast,

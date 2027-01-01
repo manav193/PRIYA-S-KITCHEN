@@ -6,6 +6,7 @@ import { useSettings } from "@/context/SettingsContext";
 import { readDemoStore, writeDemoStore } from "@/lib/demoStore";
 import { mockReviews } from "@/lib/mockData";
 import { cn } from "@/lib/format";
+import { safeRandomUUID } from "@/lib/uuid";
 import { submitReviewAction } from "@/app/reviews/actions";
 
 const RATING_CAPTIONS: Record<number, string> = {
@@ -54,7 +55,7 @@ export default function ReviewForm() {
         writeDemoStore({
           reviews: [
             {
-              id: crypto.randomUUID(),
+              id: safeRandomUUID(),
               customer_name: result.customerName,
               rating: result.submittedRating,
               comment: comment.trim(),

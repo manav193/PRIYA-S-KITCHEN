@@ -406,12 +406,16 @@ export default function PosWorkspaceClient() {
           onBackToFloor={() => setScreen({ view: "floor" })}
           onOpenShiftModal={() => setShiftModalOpen(true)}
           onShowKotSlip={(slip, createdOrderId) => {
+            setBillModalOrderId(null);
             setKotSlip(slip);
             if (screen.view === "takeaway_terminal" && !screen.orderId) {
               setScreen({ view: "takeaway_terminal", orderId: createdOrderId });
             }
           }}
-          onOpenBillModal={(ord) => setBillModalOrderId(ord.id)}
+          onOpenBillModal={(ord) => {
+            setKotSlip(null);
+            setBillModalOrderId(ord.id);
+          }}
         />
       )}
 

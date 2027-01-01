@@ -59,6 +59,12 @@ export async function GET(request: Request) {
   }
 
   const orderNumber = rawOrder.toUpperCase();
+  if (!/^PK\d{6}-\d{4}$/.test(orderNumber)) {
+    return NextResponse.json(
+      { error: "Invalid order number format. Expected PKYYMMDD-XXXX (e.g. PK261213-1004)." },
+      { status: 400 },
+    );
+  }
 
   // Only expose demo lookup when Supabase is unconfigured
   if (!isSupabaseConfigured) {
@@ -86,7 +92,7 @@ export async function GET(request: Request) {
   let { data, error } = await serviceClient
     .from("orders")
     .select(SAFE_TRACK_COLUMNS)
-    .ilike("order_number", orderNumber)
+    .eq("order_number", orderNumber)
     .in("order_type", ["online_delivery", "takeaway"])
     .limit(1)
     .maybeSingle();
@@ -101,7 +107,7 @@ export async function GET(request: Request) {
     const retry = await serviceClient
       .from("orders")
       .select(SAFE_TRACK_COLUMNS_LEGACY)
-      .ilike("order_number", orderNumber)
+      .eq("order_number", orderNumber)
       .in("order_type", ["online_delivery", "takeaway"])
       .limit(1)
       .maybeSingle();
@@ -110,7 +116,7 @@ export async function GET(request: Request) {
   }
 
   if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ error: "Unable to look up order right now." }, { status: 500 });
   }
 
   const safe = data

@@ -103,8 +103,16 @@ export default function LeafletMapPicker({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<import("leaflet").Map | null>(null);
   const customerMarkerRef = useRef<import("leaflet").Marker | null>(null);
+  const mountedRef = useRef(true);
   const onSelectRef = useRef(onSelectLocation);
   onSelectRef.current = onSelectLocation;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const [mapReady, setMapReady] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -180,6 +188,9 @@ export default function LeafletMapPicker({
 
       marker.on("dragend", () => {
         const pos = marker.getLatLng();
+        setResults([]);
+        setSearchError(null);
+        setGpsError(null);
         onSelectRef.current({
           lat: Number(pos.lat.toFixed(6)),
           lng: Number(pos.lng.toFixed(6)),
@@ -193,6 +204,9 @@ export default function LeafletMapPicker({
         const nextLat = Number(ev.latlng.lat.toFixed(6));
         const nextLng = Number(ev.latlng.lng.toFixed(6));
         marker.setLatLng([nextLat, nextLng]);
+        setResults([]);
+        setSearchError(null);
+        setGpsError(null);
         onSelectRef.current({
           lat: nextLat,
           lng: nextLng,
@@ -267,18 +281,23 @@ export default function LeafletMapPicker({
         throw new Error(`HTTP ${res.status}`);
       }
       const data = (await res.json()) as NominatimSearchHit[];
-      setResults(data);
-      if (data.length === 0) {
+      if (!mountedRef.current) return;
+      const validHits = data.filter(
+        (hit) => Number.isFinite(Number(hit.lat)) && Number.isFinite(Number(hit.lon)),
+      );
+      setResults(validHits);
+      if (validHits.length === 0) {
         setSearchError(
           "No matching Hyderabad locations found. Try dragging the pin on the map or picking a preset.",
         );
       }
     } catch {
+      if (!mountedRef.current) return;
       setSearchError(
         "Address lookup is temporarily busy. Tap directly on the map or pick a neighbourhood below.",
       );
     } finally {
-      setSearching(false);
+      if (mountedRef.current) setSearching(false);
     }
   };
 
@@ -329,6 +348,7 @@ export default function LeafletMapPicker({
           // Keep fallback GPS label if reverse geocode fails
         }
 
+        if (!mountedRef.current) return;
         setGpsLoading(false);
         setResults([]);
         if (mapRef.current && customerMarkerRef.current) {
@@ -337,7 +357,7 @@ export default function LeafletMapPicker({
             animate: true,
           });
         }
-        onSelectLocation({
+        onSelectRef.current({
           lat: nextLat,
           lng: nextLng,
           label,
@@ -346,6 +366,7 @@ export default function LeafletMapPicker({
         });
       },
       (err) => {
+        if (!mountedRef.current) return;
         setGpsLoading(false);
         setGpsError(
           err.code === 1

@@ -40,7 +40,7 @@ export async function GET() {
   const { error } = await client.from("settings").select("id").limit(1);
   if (error) {
     return NextResponse.json(
-      { ok: false, db: "error", error: error.message, istTime },
+      { ok: false, db: "error", istTime },
       { status: 500 },
     );
   }

@@ -188,7 +188,9 @@ function OnlineOrderCard({
           {order.payment_status === "paid" && (
             <span className="inline-flex items-center gap-1 border border-emerald-700/35 bg-emerald-950/[0.06] px-2.5 py-0.5 text-[10.5px] font-semibold uppercase tracking-[0.13em] text-emerald-900">
               <ShieldCheck className="h-3 w-3" />
-              Paid Razorpay
+              {order.payment_method === "razorpay"
+                ? "Paid Razorpay"
+                : `Paid ${order.payment_method.toUpperCase()}`}
             </span>
           )}
 

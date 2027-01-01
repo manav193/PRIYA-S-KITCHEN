@@ -32,6 +32,7 @@ import {
   formatISTShortTime,
 } from "@/lib/posMath";
 import { cn, formatINR, formatINRPrecise } from "@/lib/format";
+import { safeRandomUUID } from "@/lib/uuid";
 import VegMark from "@/components/ui/VegMark";
 import type { KotSlipData } from "./KotSlipModal";
 
@@ -138,7 +139,7 @@ export default function PosOrderTerminal({
       return [
         ...prev,
         {
-          line_id: crypto.randomUUID(),
+          line_id: safeRandomUUID(),
           item_id: dish.id,
           name: dish.name,
           variant_label: variant.label,
@@ -228,7 +229,9 @@ export default function PosOrderTerminal({
   /* ------------------------------------------------------------------ */
   /* KOT Dispatch, Discount & Billing Handlers                          */
   /* ------------------------------------------------------------------ */
-  const handleSendKot = async (): Promise<FiredKotResult | null> => {
+  const handleSendKot = async (options?: {
+    suppressKotModal?: boolean;
+  }): Promise<FiredKotResult | null> => {
     const result = await firePosKot({
       orderType: mode,
       tableId: mode === "dine_in" ? table?.id ?? null : null,
@@ -243,18 +246,20 @@ export default function PosOrderTerminal({
       setDraftLines([]);
       setOpenNoteLineId(null);
       setUnfiredBillWarning(false);
-      onShowKotSlip(
-        {
-          orderNumber: result.order.order_number,
-          tableName: result.tableName,
-          zoneLabel: table?.zone ?? (mode === "takeaway" ? "Express Takeaway" : undefined),
-          customerName: result.order.customer_name,
-          kotBatch: result.kotBatch,
-          firedAt: result.firedAt,
-          items: result.firedItems,
-        },
-        result.order.id,
-      );
+      if (!options?.suppressKotModal) {
+        onShowKotSlip(
+          {
+            orderNumber: result.order.order_number,
+            tableName: result.tableName,
+            zoneLabel: table?.zone ?? (mode === "takeaway" ? "Express Takeaway" : undefined),
+            customerName: result.order.customer_name,
+            kotBatch: result.kotBatch,
+            firedAt: result.firedAt,
+            items: result.firedItems,
+          },
+          result.order.id,
+        );
+      }
     }
     return result;
   };
@@ -277,16 +282,16 @@ export default function PosOrderTerminal({
       return;
     }
     if (!activeOrder || activeOrder.items.length === 0) return;
-    const billedOrder = await markPosTableBilled(activeOrder.id);
+    const billedOrder = await markPosTableBilled(activeOrder.id, activeOrder);
     if (billedOrder) {
       onOpenBillModal(billedOrder);
     }
   };
 
   const handleFireDraftAndBill = async () => {
-    const fired = await handleSendKot();
+    const fired = await handleSendKot({ suppressKotModal: true });
     if (fired) {
-      const billed = await markPosTableBilled(fired.order.id);
+      const billed = await markPosTableBilled(fired.order.id, fired.order);
       onOpenBillModal(billed ?? fired.order);
     }
   };
@@ -740,7 +745,7 @@ export default function PosOrderTerminal({
             <button
               type="button"
               disabled={draftLines.length === 0 || isBusy}
-              onClick={handleSendKot}
+              onClick={() => void handleSendKot()}
               className="btn btn-brass mt-3.5 h-10 w-full text-[11px]"
             >
               <ChefHat className="h-4 w-4" />
@@ -824,11 +829,12 @@ export default function PosOrderTerminal({
                             {activeOrder && (
                               <button
                                 type="button"
+                                disabled={isBusy}
                                 title="Void 1 unit from fired KOT"
                                 onClick={() =>
                                   adjustFiredPosLine(activeOrder.id, item.line_id, -1)
                                 }
-                                className="inline-flex h-6 w-6 items-center justify-center border border-line bg-card text-subtle hover:border-red-800 hover:text-red-800"
+                                className="inline-flex h-6 w-6 items-center justify-center border border-line bg-card text-subtle hover:border-red-800 hover:text-red-800 disabled:cursor-not-allowed disabled:opacity-40"
                                 aria-label={`Void one ${item.name}`}
                               >
                                 <Minus className="h-2.5 w-2.5" />
@@ -916,6 +922,7 @@ export default function PosOrderTerminal({
                 <div className="mt-2 flex gap-2">
                   <button
                     type="button"
+                    disabled={isBusy}
                     onClick={handleFireDraftAndBill}
                     className="btn btn-brass h-8 flex-1 px-2 text-[10.5px]"
                   >
@@ -924,10 +931,11 @@ export default function PosOrderTerminal({
                   {activeOrder && activeOrder.items.length > 0 && (
                     <button
                       type="button"
+                      disabled={isBusy}
                       onClick={async () => {
                         setDraftLines([]);
                         setUnfiredBillWarning(false);
-                        const b = await markPosTableBilled(activeOrder.id);
+                        const b = await markPosTableBilled(activeOrder.id, activeOrder);
                         if (b) onOpenBillModal(b);
                       }}
                       className="btn btn-outline h-8 px-2 text-[10.5px]"

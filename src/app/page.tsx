@@ -47,7 +47,11 @@ export default async function HomePage() {
     settings.google_maps_embed_url ||
     `https://maps.google.com/maps?q=${settings.lat},${settings.lng}&z=15&output=embed`;
 
-  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "https://priyaskitchen.in";
+  const rawSiteUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim();
+  const siteUrl =
+    rawSiteUrl && rawSiteUrl.startsWith("http")
+      ? rawSiteUrl
+      : "https://priya-s-kitchen-blond.vercel.app";
   const allDays = [
     "Monday",
     "Tuesday",

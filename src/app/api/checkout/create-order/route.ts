@@ -190,20 +190,38 @@ export async function POST(request: Request) {
       );
     }
 
-    deliveryLat = typeof body.deliveryLat === "number" ? body.deliveryLat : Number(body.deliveryLat);
-    deliveryLng = typeof body.deliveryLng === "number" ? body.deliveryLng : Number(body.deliveryLng);
+    const rawLat = body.deliveryLat;
+    const rawLng = body.deliveryLng;
+    deliveryLat =
+      rawLat === null || rawLat === undefined || rawLat === ("" as unknown)
+        ? Number.NaN
+        : typeof rawLat === "number"
+          ? rawLat
+          : Number(rawLat);
+    deliveryLng =
+      rawLng === null || rawLng === undefined || rawLng === ("" as unknown)
+        ? Number.NaN
+        : typeof rawLng === "number"
+          ? rawLng
+          : Number(rawLng);
 
-    if (!Number.isFinite(deliveryLat) || !Number.isFinite(deliveryLng)) {
+    if (
+      !Number.isFinite(deliveryLat) ||
+      !Number.isFinite(deliveryLng) ||
+      deliveryLat < -90 ||
+      deliveryLat > 90 ||
+      deliveryLng < -180 ||
+      deliveryLng > 180 ||
+      (deliveryLat === 0 && deliveryLng === 0)
+    ) {
       return NextResponse.json(
         { error: "Please pin your delivery location on the map." },
         { status: 400 },
       );
     }
 
-    const rawMapsUrl = (body.deliveryMapsUrl ?? "").trim();
-    deliveryMapsUrl = rawMapsUrl.startsWith("https://www.google.com/maps")
-      ? rawMapsUrl
-      : `https://www.google.com/maps?q=${deliveryLat},${deliveryLng}`;
+    // Authoritatively derive Google Maps pin URL from validated coordinates
+    deliveryMapsUrl = `https://www.google.com/maps?q=${deliveryLat},${deliveryLng}`;
     deliveryLandmark = (body.deliveryLandmark ?? "").trim().slice(0, 160) || null;
 
     distanceKm = calculateDistanceKm(settings.lat, settings.lng, deliveryLat, deliveryLng);

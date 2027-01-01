@@ -218,15 +218,18 @@ export default function ThermalBillModal({
   const [splitCard, setSplitCard] = useState<number>(0);
   const [splitError, setSplitError] = useState<string | null>(null);
 
+  const orderId = order?.id ?? null;
+  const orderGrandTotal = order?.grand_total ?? 0;
+
   useEffect(() => {
-    if (!order) return;
+    if (!orderId) return;
     setMode("cash");
-    const halfCash = Math.floor(order.grand_total / 2);
+    const halfCash = Math.floor(orderGrandTotal / 2);
     setSplitCash(halfCash);
-    setSplitUpi(order.grand_total - halfCash);
+    setSplitUpi(orderGrandTotal - halfCash);
     setSplitCard(0);
     setSplitError(null);
-  }, [order]);
+  }, [orderId, orderGrandTotal]);
 
   useEffect(() => {
     if (!order) return;

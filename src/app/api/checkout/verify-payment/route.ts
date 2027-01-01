@@ -255,19 +255,30 @@ export async function POST(request: Request) {
 
   if (orderType === "online_delivery") {
     deliveryAddress = (summary.deliveryAddress ?? "").trim();
+    const rawLat = summary.deliveryLat;
+    const rawLng = summary.deliveryLng;
     deliveryLat =
-      typeof summary.deliveryLat === "number"
-        ? summary.deliveryLat
-        : Number(summary.deliveryLat);
+      rawLat === null || rawLat === undefined || rawLat === ("" as unknown)
+        ? Number.NaN
+        : typeof rawLat === "number"
+          ? rawLat
+          : Number(rawLat);
     deliveryLng =
-      typeof summary.deliveryLng === "number"
-        ? summary.deliveryLng
-        : Number(summary.deliveryLng);
+      rawLng === null || rawLng === undefined || rawLng === ("" as unknown)
+        ? Number.NaN
+        : typeof rawLng === "number"
+          ? rawLng
+          : Number(rawLng);
 
     if (
       deliveryAddress.length < 5 ||
       !Number.isFinite(deliveryLat) ||
-      !Number.isFinite(deliveryLng)
+      !Number.isFinite(deliveryLng) ||
+      deliveryLat < -90 ||
+      deliveryLat > 90 ||
+      deliveryLng < -180 ||
+      deliveryLng > 180 ||
+      (deliveryLat === 0 && deliveryLng === 0)
     ) {
       return NextResponse.json(
         { error: "Valid delivery address and coordinates are required." },
@@ -275,10 +286,8 @@ export async function POST(request: Request) {
       );
     }
 
-    const rawMapsUrl = (summary.deliveryMapsUrl ?? "").trim();
-    deliveryMapsUrl = rawMapsUrl.startsWith("https://www.google.com/maps")
-      ? rawMapsUrl
-      : `https://www.google.com/maps?q=${deliveryLat},${deliveryLng}`;
+    // Authoritatively derive Google Maps pin URL from validated coordinates
+    deliveryMapsUrl = `https://www.google.com/maps?q=${deliveryLat},${deliveryLng}`;
     deliveryLandmark = (summary.deliveryLandmark ?? "").trim().slice(0, 160) || null;
 
     distanceKm = calculateDistanceKm(settings.lat, settings.lng, deliveryLat, deliveryLng);
@@ -296,6 +305,42 @@ export async function POST(request: Request) {
   const cgst = round2((taxableSubtotal * halfGstRate) / 100);
   const sgst = round2((taxableSubtotal * halfGstRate) / 100);
   const grandTotal = round2(taxableSubtotal + cgst + sgst + deliveryFee + packagingFee);
+  const expectedAmountPaise = Math.round(grandTotal * 100);
+
+  // 2b. Verify live Razorpay order amount & currency match recomputed grandTotal
+  if (isLiveRazorpay && keyId && keySecret) {
+    const authHeader = `Basic ${btoa(`${keyId}:${keySecret}`)}`;
+    const rpOrderRes = await fetch(
+      `https://api.razorpay.com/v1/orders/${encodeURIComponent(razorpayOrderId)}`,
+      {
+        method: "GET",
+        headers: { Authorization: authHeader },
+      },
+    );
+
+    if (!rpOrderRes.ok) {
+      return NextResponse.json(
+        { error: "Unable to verify Razorpay order amount with payment gateway." },
+        { status: 502 },
+      );
+    }
+
+    const rpOrder = (await rpOrderRes.json()) as {
+      id?: string;
+      amount?: number;
+      currency?: string;
+    };
+
+    if (
+      rpOrder.amount !== expectedAmountPaise ||
+      (rpOrder.currency && rpOrder.currency.toUpperCase() !== "INR")
+    ) {
+      return NextResponse.json(
+        { error: "Paid amount does not match computed order total." },
+        { status: 400 },
+      );
+    }
+  }
 
   const orderNumber = generateClientOrderNumber(generateFourDigitSequence());
 
